@@ -70,9 +70,10 @@ jobs:
 
       # Solo corre cuando los 3 secrets ya estan configurados.
       # En el primer push (antes de crear la app en Coolify) se salta.
+      # Coolify solo acepta POST en /deploy (con GET responde 405 desde dic 2026).
       - name: Disparar deploy en Coolify
         if: env.COOLIFY_URL != '' && env.COOLIFY_DEPLOY_TOKEN != '' && env.COOLIFY_APP_UUID != ''
         run: |
-          curl --fail -sS \
+          curl --fail -sS -X POST \
             "$COOLIFY_URL/api/v1/deploy?uuid=$COOLIFY_APP_UUID&force=true" \
             -H "Authorization: Bearer $COOLIFY_DEPLOY_TOKEN"
