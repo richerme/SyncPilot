@@ -31,7 +31,7 @@ async function tempKey(): Promise<string> {
 
 function config(lang: string) {
   return {
-    model: process.env.SONIOX_MODEL ?? 'stt-rt-v5', audio_format: 'pcm_s16le', sample_rate: 16000, num_channels: 1,
+    model: process.env.SONIOX_MODEL ?? 'stt-rt-v6', audio_format: 'pcm_s16le', sample_rate: 16000, num_channels: 1,
     language_hints: ['en', 'es'], enable_language_identification: true, enable_endpoint_detection: true, max_endpoint_delay_ms: 1500,
     context: { terms: SAP_TERMS }, translation: { type: 'one_way', target_language: lang },
   }
