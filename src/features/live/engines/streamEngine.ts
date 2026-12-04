@@ -163,12 +163,21 @@ export function sonioxContext(docTerms: string[]) {
     ],
     text: 'Typical phrases: the BAdI enhancement for the sales order, the IDoc interface, a BAPI or RFC call, the CDS view, the transport to Quality (QAS), the functional spec, the ALV report.',
     terms,
-    translation_terms: SAP_KEEP.map(term => ({ source: term, target: term })),
+    translation_terms: [...SAP_KEEP.map(term => ({ source: term, target: term })), ...SAP_ES],
   }
 }
 
 // En la traducción se quedan igual (en SAP en español también se dicen así).
-const SAP_KEEP = ['BAdI', 'IDoc', 'BAPI', 'RFC', 'CDS view', 'OData', 'Fiori', 'ALV', 'SmartForms', 'Adobe Forms', 'user exit', 'S/4HANA', 'ABAP']
+// cutover y hypercare: con v5/v6 salían «conversión»/«transición» e «hipercarga» (medido el 3 dic 2026).
+const SAP_KEEP = ['BAdI', 'IDoc', 'BAPI', 'RFC', 'CDS view', 'OData', 'Fiori', 'ALV', 'SmartForms', 'Adobe Forms', 'user exit', 'S/4HANA', 'ABAP', 'cutover', 'hypercare']
+
+// Términos con su nombre de SAP en español (medido el 3 dic 2026: decía «perfil del socio»,
+// «especificación de funcionalidad» y «equipo de funcionalidad»).
+const SAP_ES = [
+  { source: 'partner profile', target: 'perfil de interlocutor' },
+  { source: 'functional spec', target: 'especificación funcional' },
+  { source: 'functional team', target: 'equipo funcional' },
+]
 
 function toPcm16(frame: Float32Array): ArrayBuffer {
   const out = new Int16Array(frame.length)
