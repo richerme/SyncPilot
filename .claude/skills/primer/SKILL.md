@@ -60,7 +60,7 @@ Delega tareas complejas usando los skills especializados:
 |-------|-----------------|
 | `frontend` | UI/UX, componentes, Tailwind, animaciones |
 | `backend` | Server Actions, APIs, logica de negocio |
-| `database-admin` | Migraciones Prisma, queries complejas |
+| `database` | Prisma: modelos, migraciones, indices, catalogos |
 | `calidad` | Tests, quality gates, verificacion |
 | `coolify-deployer` | Deploy, env vars, dominios |
 | `documentacion` | README, docs tecnicos |

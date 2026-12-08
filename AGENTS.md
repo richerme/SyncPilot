@@ -33,14 +33,11 @@ Usuario dice algo
     ├── "Necesito login / registro / autenticacion"
     |       → Ejecutar skill ADD-LOGIN (Auth.js v5 completo)
     |
-    ├── "Necesito pagos / cobrar / un solo producto / Polar / checkout"
-    |       → Ejecutar skill ADD-PAYMENTS (un producto con Polar)
-    |
-    ├── "Configura todos los pagos / funnel de ventas / payall / main + upsell + downsell"
-    |       → Ejecutar skill PAYALL (funnel completo: 3 productos Polar)
+    ├── "Necesito pagos / cobrar / suscripciones / Polar / checkout / funnel con upsell"
+    |       → Ejecutar skill POLAR (checkout, webhook verificado, un solo modelo de compras)
     |
     ├── "Necesito emails / correos / Resend / email transaccional"
-    |       → Ejecutar skill ADD-EMAILS (Resend + React Email + batch + unsubscribe)
+    |       → Ejecutar skill ADD-EMAILS (Resend: plantillas HTML simples, lotes, baja con token firmado)
     |
     ├── "Necesito PWA / notificaciones push / instalar en telefono / mobile"
     |       → Ejecutar skill ADD-MOBILE (PWA + push notifications + iOS compatible)
@@ -52,7 +49,7 @@ Usuario dice algo
     |       → Ejecutar skill PRP → humano aprueba → ejecutar BUCLE-AGENTICO
     |
     ├── "Quiero agregar IA / chat / vision / RAG"
-    |       → Ejecutar skill AI con el template apropiado
+    |       → Ejecutar skill AI (AI SDK 4.3 + OpenRouter, modelo verificado en el catalogo)
     |
     ├── "Revisa que funcione / testea / hay un bug"
     |       → Ejecutar skill PLAYWRIGHT-CLI (testing automatizado)
@@ -81,29 +78,28 @@ Usuario dice algo
 
 ---
 
-## Skills: 19 Herramientas Especializadas
+## Skills: 18 Herramientas Especializadas
 
 | # | Skill | Cuando usarlo |
 |---|-------|---------------|
 | 1 | `new-app` | Empezar proyecto desde cero. Entrevista de negocio → BUSINESS_LOGIC.md |
-| 2 | `add-login` | Auth completa: Email/Password + Google OAuth + profiles (Auth.js v5) |
-| 3 | `add-payments` | Un solo producto con Polar: checkout, webhooks, acceso basico |
-| 4 | `payall` | Funnel de ventas completo con Polar: main + upsell + downsell (3 productos) |
-| 5 | `add-emails` | Emails transaccionales: Resend + React Email + batch + unsubscribe |
-| 6 | `add-mobile` | PWA instalable + push notifications (iOS compatible) |
-| 7 | `website-3d` | Landing cinematica Apple-style: scroll-driven video + copy AIDA/PAS |
-| 8 | `prp` | Plan de feature compleja antes de implementar. Siempre antes de bucle-agentico |
-| 9 | `bucle-agentico` | Features complejas: multiples fases coordinadas (DB + API + UI) |
-| 10 | `ai` | Capacidades de IA: chat, RAG, vision, tools, web search |
-| 11 | `database` | Todo BD: modelos Prisma, migraciones, queries, relaciones |
-| 12 | `playwright-cli` | Testing automatizado con browser real |
-| 13 | `primer` | Cargar contexto completo del proyecto al inicio de sesion |
-| 14 | `update-sf` | Actualizar SaaS Factory VPS a la ultima version |
-| 15 | `eject-sf` | Remover SaaS Factory del proyecto. DESTRUCTIVO. Confirmar siempre |
-| 16 | `memory-manager` | Memoria persistente POR PROYECTO en `.claude/memory/` (git-versioned) |
-| 17 | `image-generation` | Generar y editar imagenes con OpenRouter + Gemini |
-| 18 | `autoresearch` | Auto-optimizar skills con loop autonomo (patron Karpathy) |
-| 19 | `skill-creator` | Crear nuevos skills para extender la fabrica |
+| 2 | `add-login` | Auth.js v5 (next-auth 5.0.0-beta.32 fija): Email/Password con Zod + Google, `src/proxy.ts` |
+| 3 | `polar` | Cobros con Polar: checkout, webhook verificado, suscripciones (revocar solo en revoked), funnel con upsell |
+| 4 | `add-emails` | Reglas de emails con Resend: plantillas simples, baja con token firmado, sin datos en logs |
+| 5 | `add-mobile` | PWA instalable + push (iOS compatible), sin llaves en el workflow ni en la imagen |
+| 6 | `website-3d` | Landing cinematica Apple-style: scroll-driven video + copy AIDA/PAS |
+| 7 | `prp` | Plan de feature compleja antes de implementar. Siempre antes de bucle-agentico |
+| 8 | `bucle-agentico` | Features complejas: multiples fases coordinadas (DB + API + UI) |
+| 9 | `ai` | IA con AI SDK 4.3 + OpenRouter: versiones fijas, modelo verificado en el catalogo |
+| 10 | `database` | Todo BD: modelos Prisma, migraciones, indices, catalogos en migracion (incluye la antigua database-admin) |
+| 11 | `playwright-cli` | Testing automatizado con browser real |
+| 12 | `primer` | Cargar contexto completo del proyecto al inicio de sesion |
+| 13 | `update-sf` | Actualizar SaaS Factory VPS a la ultima version |
+| 14 | `eject-sf` | Remover SaaS Factory del proyecto. DESTRUCTIVO. Confirmar siempre |
+| 15 | `memory-manager` | Memoria persistente POR PROYECTO en `.claude/memory/` (git-versioned) |
+| 16 | `image-generation` | Generar y editar imagenes con OpenRouter + Gemini |
+| 17 | `autoresearch` | Auto-optimizar skills con loop autonomo (patron Karpathy) |
+| 18 | `skill-creator` | Crear nuevos skills para extender la fabrica |
 
 Los skills viven en `.codex/skills/` (stubs) y referencian la implementacion completa en `.claude/skills/`.
 
@@ -117,7 +113,7 @@ Los skills viven en `.codex/skills/` (stubs) y referencian la implementacion com
 1. NEW-APP → Entrevista de negocio → BUSINESS_LOGIC.md
 2. Preguntar diseño visual (design system)
 3. ADD-LOGIN → Auth completo (Auth.js v5)
-4. ADD-PAYMENTS → Pagos con Polar (si el proyecto cobra)
+4. POLAR → Cobros con Polar (si el proyecto cobra)
 5. PRP → Plan de primera feature
 6. BUCLE-AGENTICO → Implementar fase por fase
 7. PLAYWRIGHT-CLI → Verificar que todo funciona
@@ -140,14 +136,9 @@ Los skills viven en `.codex/skills/` (stubs) y referencian la implementacion com
 ### Flujo 3: Agregar IA
 
 ```
-1. AI → Elegir template apropiado:
-   - chat (conversacion streaming)
-   - rag (busqueda semantica)
-   - vision (analisis de imagenes)
-   - tools (funciones/herramientas)
-   - web-search (busqueda en internet)
-   - single-call / structured-outputs / generative-ui
-2. Implementar paso a paso
+1. AI → Guia corta: AI SDK 4.3 + OpenRouter con versiones fijas
+2. Verificar el modelo en el catalogo de OpenRouter (retiran modelos; nada de fallback en silencio)
+3. Si es grande: PRP → BUCLE-AGENTICO
 ```
 
 ### Flujo 4: Deploy a Produccion (GitHub Actions → Coolify)
@@ -195,7 +186,7 @@ No das opciones tecnicas. Ejecutas el stack perfeccionado:
 | Estilos | Tailwind CSS 3.4 |
 | Base de Datos | PostgreSQL (Coolify) + Prisma ORM |
 | Auth | Auth.js v5 (NextAuth) |
-| AI Engine | Vercel AI SDK v5 + OpenRouter |
+| AI Engine | Vercel AI SDK 4.3 + OpenRouter |
 | Validacion | Zod |
 | Estado | Zustand |
 | Testing | Playwright CLI + MCP |
@@ -233,7 +224,7 @@ src/
 │   ├── db.ts                # Prisma client singleton
 │   └── auth.ts              # Auth.js v5 config
 │
-├── middleware.ts             # Proteccion de rutas (Auth.js)
+├── middleware.ts             # Proteccion de rutas (Auth.js; en Next 16 pasa a proxy.ts)
 │
 └── prisma/
     └── schema.prisma         # Modelos de datos
@@ -325,7 +316,7 @@ npm run dev                # Iniciar Next.js
 ├── skills/                    # Skills (stubs → .claude/skills/)
 │   ├── new-app/
 │   ├── add-login/
-│   ├── add-payments/
+│   ├── polar/
 │   ├── add-emails/
 │   ├── add-mobile/
 │   ├── website-3d/
@@ -333,7 +324,6 @@ npm run dev                # Iniciar Next.js
 │   ├── bucle-agentico/
 │   ├── ai/
 │   ├── database/
-│   ├── database-admin/
 │   ├── playwright-cli/
 │   ├── primer/
 │   ├── update-sf/
@@ -389,7 +379,7 @@ runners de GitHub, la publica en GHCR y dispara el deploy; Coolify solo hace
 5. **Configurar dominio**: Asignar FQDN en Coolify
 6. **Configurar secrets del repo**: `gh secret set` de `COOLIFY_URL`,
    `COOLIFY_DEPLOY_TOKEN` (deploy-only) y `COOLIFY_APP_UUID`
-7. **Primer deploy**: `GET /api/v1/deploy?uuid=APP_UUID` (es un pull, ~60s)
+7. **Primer deploy**: `POST /api/v1/deploy?uuid=APP_UUID&force=true` (es un pull, ~60s)
 8. **Verificar**: Healthcheck + funcionalidad en el dominio
 
 > **Nota critica API Coolify:**

@@ -1,123 +1,108 @@
 ---
 name: ai
-description: "Agregar capacidades de IA a la app usando templates de Vercel AI SDK v5 + OpenRouter. Activar cuando el usuario dice: quiero un chat, agregar IA, analizar imagenes, buscar en internet, generar texto, chatbot, asistente, RAG, embeddings, o cualquier feature que involucre un modelo de lenguaje."
-argument-hint: "[template-name: setup-base|chat|action-stream|web-search|historial|vision|tools|rag|single-call|structured-outputs|generative-ui]"
+description: "Guía corta para meter IA en una app de la fábrica con Vercel AI SDK 4.3 + OpenRouter, el mismo stack de Business OS: texto, JSON con Zod, chat con streaming, herramientas, visión e imágenes por fetch directo, con versiones fijas y el modelo verificado en el catálogo. Usar cuando el usuario diga: agrega IA, quiero un chat, asistente, resume, clasifica, extrae datos, analiza imágenes, genera imágenes dentro de la app. NO usar para una imagen suelta desde la terminal (image-generation), ni para migrar el AI SDK a v5 o posterior (eso va en un PRP aparte). Un RAG con embeddings es una función grande: PRP primero."
 allowed-tools: Read, Write, Edit, Grep, Glob, Bash
 ---
 
-# Skill: AI Templates
+# IA: AI SDK 4.3 + OpenRouter
 
-> Implementar: $ARGUMENTS
+Business OS ya corre este stack: `package.json`, `src/features/content/video-studio/services/packageAI.ts` (texto) y `src/lib/openrouter-image.ts` (imágenes). Todo lo de aquí es **API de la v4**. No metas código de la v5: `inputSchema`, `stopWhen`, `maxOutputTokens`, `UIMessage`, `convertToModelMessages`, `toUIMessageStreamResponse` y `@ai-sdk/react` 2.x son de la v5. En la v4 se escriben `parameters`, `maxSteps`, `maxTokens`, `Message`, `toDataStreamResponse` y `@ai-sdk/react` 1.x.
 
-Stack: **Vercel AI SDK v5 + OpenRouter (300+ modelos) + Prisma/PostgreSQL**
-
----
-
-## Templates Disponibles
-
-### Secuencia de Agentes (chat path)
-
-Construir en orden. Cada template asume que el anterior ya esta implementado.
-
-| # | Template | Descripcion |
-|---|----------|-------------|
-| 00 | **setup-base** | Configuracion inicial: OpenRouter provider, variables de entorno, dependencias |
-| 01 | **chat** | Chat con streaming completo. UI de mensajes + input + respuesta en tiempo real |
-| 02 | **web-search** | Agregar busqueda web al agente. Grounding con resultados de internet |
-| 03 | **historial** | Persistir conversaciones con Prisma. Historial por usuario |
-| 04 | **vision** | Analisis de imagenes. Upload + descripcion/analisis con modelos vision |
-| 05 | **tools** | Function calling. El agente puede ejecutar funciones definidas por ti |
-| 06 | **rag** | Retrieval Augmented Generation. Embeddings + busqueda semantica con pgvector |
-
-### Secuencia Alternativa (action path)
-
-Usa `action-stream` en vez de `chat` cuando necesitas server actions en vez de API routes.
-
-| # | Template | Descripcion |
-|---|----------|-------------|
-| 00 | **setup-base** | Mismo setup base |
-| 01-ALT | **action-stream** | Streaming via server actions (useAction). Sin API route |
-| 02+ | Los demas son iguales | web-search, historial, vision, tools, rag |
-
-### Standalone (independientes)
-
-No requieren la secuencia. Se pueden usar solos.
-
-| Template | Descripcion |
-|----------|-------------|
-| **single-call** | Una sola llamada al modelo sin streaming. Para tareas simples (clasificar, resumir, extraer) |
-| **structured-outputs** | Respuestas con schema Zod. JSON tipado garantizado del modelo |
-| **generative-ui** | El modelo genera componentes React en tiempo real. UI dinamica |
-
----
-
-## Dos Caminos
-
+## Versiones fijas
+```bash
+npm install --save-exact ai@4.3.19 @ai-sdk/openai@1.3.24 zod@3.25.76
+npm install --save-exact @ai-sdk/react@1.2.12   # solo si hay chat en el cliente (useChat)
 ```
-Chat Path:          00 -> 01 -> 02 -> 03 -> 04 -> 05 -> 06
-Action Path:        00 -> 01-ALT -> 02 -> 03 -> 04 -> 06
+- Son las versiones que resuelve el lock de BOS (su package.json pide `ai ^4.3.16`, `@ai-sdk/openai ^1.3.22` y `zod ^3.24.0`). `@ai-sdk/react@1.2.12` es la que ai 4.3.19 trae por dentro.
+- AI SDK 4.3 pide `zod ^3.23.8` como peer, así que no instales zod 4 en el mismo proyecto.
+- Nunca `npm install ai` ni `ai@latest`: eso instala la versión mayor vigente, con otra API.
+- No hace falta `@openrouter/ai-sdk-provider`: se usa el proveedor de OpenAI apuntado a OpenRouter.
+- Variables de entorno, sin valores en el código: `OPENROUTER_API_KEY` (solo en el servidor, nunca `NEXT_PUBLIC_`), y opcionales `OPENROUTER_MODEL`, `OPENROUTER_CHEAP_MODEL` y `OPENROUTER_IMAGE_MODEL`.
+
+## Un solo módulo con los modelos: `src/lib/ai.ts`
+```ts
+import { createOpenAI } from '@ai-sdk/openai'
+
+// Ids verificados en el catálogo de OpenRouter el 8 dic 2026. Verifícalos otra vez antes de cambiarlos.
+export const MODELS = {
+  text: process.env.OPENROUTER_MODEL ?? 'google/gemini-3.8-flash',
+  cheap: process.env.OPENROUTER_CHEAP_MODEL ?? 'google/gemini-2.5-flash-lite',
+  image: process.env.OPENROUTER_IMAGE_MODEL ?? 'google/gemini-3-pro-image-preview', // Nano Banana Pro, el de BOS
+}
+
+export const openrouter = createOpenAI({ baseURL: 'https://openrouter.ai/api/v1', apiKey: process.env.OPENROUTER_API_KEY })
 ```
+Ningún otro archivo escribe un id de modelo: todos importan `MODELS`.
 
-**Chat path**: Cuando necesitas una UI de chat con API route (`/api/chat`).
-**Action path**: Cuando prefieres server actions (`useAction`) sin exponer un endpoint.
+## Regla: OpenRouter retira modelos
+- Antes de fijar o cambiar un id, revisa que exista hoy. La página `https://openrouter.ai/<id>` da 404 si el modelo se retiró, y desde Node `GET https://openrouter.ai/api/v1/models/<id>/endpoints` devuelve `endpoints` vacío si nadie lo sirve. No te fíes de un id que «conoces»: `google/gemini-2.5-flash` ya no estaba en el catálogo el 8 dic 2026, aunque `-lite` seguía.
+- Prefiere ids estables. Los `-preview-MM-DD` con fecha se retiran sin aviso (comentario en `src/app/api/finance/agent/route.ts` de BOS).
+- Cuando la llamada falle, sube el error real con el status, un trozo del cuerpo y el modelo, sin la llave ni el texto del usuario. Si es un 404 «No endpoints found», di que el modelo se retiró.
+- **Nunca caigas a otro modelo en silencio.** Si hace falta un segundo modelo, que sea explícito, configurable por env y que el log diga qué falló y cuál se usó (el `console.warn` de `packageAI.ts` en BOS).
 
----
+## Recetas (v4)
+**Texto y JSON:**
+```ts
+import { generateText, generateObject } from 'ai'
+import { z } from 'zod'
+import { openrouter, MODELS } from '@/lib/ai'
 
-## Mapa de Argumentos a Archivos
+const { text, usage } = await generateText({ model: openrouter(MODELS.cheap), system, prompt, maxTokens: 800 })
+const { object } = await generateObject({
+  model: openrouter(MODELS.text),
+  schema: z.object({ categoria: z.enum(['venta', 'soporte', 'otro']), resumen: z.string().max(280) }),
+  prompt,
+})
+```
+- `usage` trae `promptTokens` y `completionTokens`: guárdalos si la app lleva costos.
+- Si un modelo no devuelve bien el objeto por OpenRouter, haz lo de `askJson` en `packageAI.ts`: `generateText`, `schema.parse(JSON.parse(...))` y un reintento.
 
-Todos los templates viven en `${CLAUDE_SKILL_DIR}/references/`.
+**Chat con streaming:** `src/app/api/chat/route.ts`
+```ts
+import { streamText } from 'ai'
+import { z } from 'zod'
+import { auth } from '@/lib/auth'
+import { openrouter, MODELS } from '@/lib/ai'
 
-| Argumento | Archivo |
-|-----------|---------|
-| `setup-base` o `setup` | `references/agents/00-setup-base.md` |
-| `chat` | `references/agents/01-chat-streaming.md` |
-| `action-stream` | `references/agents/01-alt-action-stream.md` |
-| `web-search` | `references/agents/02-web-search.md` |
-| `historial` | `references/agents/03-historial-prisma.md` |
-| `vision` | `references/agents/04-vision-analysis.md` |
-| `tools` | `references/agents/05-tools-funciones.md` |
-| `rag` | `references/agents/06-rag-basico.md` |
-| `single-call` | `references/single-call.md` |
-| `structured-outputs` | `references/structured-outputs.md` |
-| `generative-ui` | `references/generative-ui.md` |
-| (indice completo) | `references/_index.md` |
+const Body = z.object({
+  messages: z.array(z.object({ role: z.enum(['user', 'assistant']), content: z.string().max(8000) })).min(1).max(200),
+})
 
----
+export async function POST(req: Request) {
+  const session = await auth()
+  if (!session?.user?.id) return new Response('No autorizado', { status: 401 })
+  const p = Body.safeParse(await req.json())
+  if (!p.success) return new Response('Petición inválida', { status: 400 })
+  const result = streamText({ model: openrouter(MODELS.text), system: 'Eres el asistente de ...', messages: p.data.messages.slice(-20) })
+  return result.toDataStreamResponse()
+}
+```
+En el cliente: `const { messages, input, handleInputChange, handleSubmit, status } = useChat({ api: '/api/chat' })` de `@ai-sdk/react`, y cada mensaje se pinta con `m.content`. Para guardar el historial, en `onFinish` de `streamText` escribe con Prisma, con el `userId` de la sesión (skill database).
 
-## Como Usar
+**Herramientas:**
+```ts
+import { generateText, tool } from 'ai'
 
-### Si se proporciono un argumento (`$ARGUMENTS`)
+const { text } = await generateText({
+  model: openrouter(MODELS.text),
+  prompt,
+  tools: {
+    buscarPedido: tool({
+      description: 'Busca un pedido del usuario por su número',
+      parameters: z.object({ numero: z.string().max(20) }),
+      execute: async ({ numero }) => prisma.order.findFirst({ where: { numero, userId: session.user.id } }),
+    }),
+  },
+  maxSteps: 3,
+})
+```
+Lo que el modelo manda a una herramienta es entrada externa: valídalo con el schema y filtra siempre por el usuario de la sesión.
 
-1. Mapear el argumento al archivo en `${CLAUDE_SKILL_DIR}/references/` usando la tabla
-2. Leer el archivo completo del template
-3. Seguir las instrucciones paso a paso para implementar en el proyecto
-4. El template contiene codigo copy-paste listo, adaptarlo al proyecto actual
+**Visión:** `generateText({ model, messages: [{ role: 'user', content: [{ type: 'text', text: '¿Qué hay en la foto?' }, { type: 'image', image: buffer }] }] })`. Antes de elegir el modelo, confirma en su página del catálogo que acepta imágenes de entrada.
 
-### Si NO se proporciono argumento
-
-1. Leer `${CLAUDE_SKILL_DIR}/references/_index.md` para ver el catalogo completo
-2. Preguntar al usuario que capacidad de IA necesita
-3. Sugerir empezar por `setup-base` si no tiene OpenRouter configurado todavia
-
-### Si el usuario describe lo que quiere sin saber el nombre
-
-Mapear su descripcion al template correcto:
-- "quiero un chat" → `chat` (o `action-stream`)
-- "que busque en internet" → `web-search`
-- "que recuerde conversaciones" → `historial`
-- "que analice fotos/imagenes" → `vision`
-- "que pueda hacer cosas" → `tools`
-- "que busque en mis documentos" → `rag`
-- "una sola respuesta sin chat" → `single-call`
-- "que me de datos estructurados" → `structured-outputs`
-- "que genere interfaz dinamica" → `generative-ui`
-
----
-
-## Reglas
-
-- SIEMPRE empezar por `setup-base` (00) si el proyecto no tiene OpenRouter configurado
-- SIEMPRE leer el template completo antes de implementar
-- NUNCA hardcodear API keys en el codigo (usar variables de entorno)
-- NUNCA saltar templates en la secuencia (cada uno depende del anterior)
-- Si el usuario pide algo que requiere multiples templates, implementar uno a la vez en orden
+**Generar imágenes:** fetch directo, como `src/lib/openrouter-image.ts` de BOS:
+- `POST https://openrouter.ai/api/v1/chat/completions` con `Authorization: Bearer ${process.env.OPENROUTER_API_KEY}`, `model: MODELS.image`, `messages`, `modalities: ['image', 'text']` e `image_config: { aspect_ratio, image_size }`.
+- La imagen llega como data URL base64 en `choices[0].message.images[0].image_url.url`. Revisa `res.ok` y `data.error` y lanza el error con status y cuerpo.
+- Guarda el archivo en almacenamiento (volumen de Coolify o S3/R2) y en la BD solo su URL, nunca la data URL.
+- Los modelos que OpenRouter sirve solo por su Images API (`POST /api/v1/images`) no funcionan por chat/completions. Mira en la página del modelo qué API lo sirve.
+- Hoy también existe `google/gemini-3-pro-image`, sin `-preview`. Antes de cambiar a ese id, pruébalo con este mismo fetch.

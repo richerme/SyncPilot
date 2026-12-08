@@ -13,17 +13,17 @@
 | `new-app` | `/new-app` | Entrevista de negocio → BUSINESS_LOGIC.md |
 | `landing` | `/landing` | Landing cinematica: scroll-driven video + copy AIDA/PAS + glass-morphism |
 | `primer` | `/primer` | Inicializar contexto del proyecto |
-| `add-login` | `/add-login` | Auth completo Auth.js v5 (login, signup, password reset, Google OAuth) |
-| `add-payments` | `/add-payments` | Pagos con Polar (MoR): checkout, webhooks, suscripciones, acceso |
-| `add-emails` | `/add-emails` | Emails transaccionales: Resend + React Email + batch + unsubscribe |
+| `add-login` | `/add-login` | Auth.js v5 (next-auth 5.0.0-beta.32 fija): Email/Password con Zod + Google OAuth, `src/proxy.ts` |
+| `polar` | `/polar` | Cobros con Polar (MoR): checkout, webhook verificado, suscripciones, funnel con upsell (fusiona add-payments y payall) |
+| `add-emails` | `/add-emails` | Reglas de emails con Resend: plantillas simples, lotes, baja con token firmado |
 | `add-mobile` | `/add-mobile` | PWA instalable + push notifications (iOS compatible) |
 | `eject-sf` | `/eject-sf` | Remover SaaS Factory del proyecto (DESTRUCTIVO) |
 | `update-sf` | `/update-sf` | Actualizar a ultima version |
 | `bucle-agentico` | `/bucle-agentico` | Bucle Agentico para sistemas complejos (por fases) |
 | `sprint` | `/sprint` | Bucle Agentico para tareas rapidas |
 | `prp` | `/prp [feature]` | Generar Product Requirements Proposal |
-| `ai` | `/ai [template]` | Implementar AI Templates (chat, RAG, vision, tools) |
-| `database` | `/database` | Prisma: modelos, migraciones, queries, relaciones |
+| `ai` | `/ai` | Guia corta de IA: AI SDK 4.3 + OpenRouter, versiones fijas, modelo verificado |
+| `database` | `/database` | Prisma: modelos, migraciones, indices, catalogos en migracion (fusiona database-admin) |
 | `qa` | `/qa [descripcion]` | QA automatizado con Playwright CLI |
 | `skill-creator` | `/skill-creator` | Crear nuevos skills |
 | `memory-manager` | `/memory-manager` | Memoria persistente por proyecto (reemplaza auto-memory) |
@@ -36,7 +36,6 @@
 |-------|---------------------|
 | `backend` | Tareas de Server Actions, APIs, logica de negocio, validaciones |
 | `frontend` | UI/UX, componentes React, Tailwind, animaciones |
-| `database-admin` | Migraciones Prisma, queries SQL complejas, optimizacion |
 | `codebase-analyst` | Analisis de patrones, convenciones, arquitectura |
 | `coolify-deployer` | Deploy a Coolify, env vars, dominios, PostgreSQL |
 | `documentacion` | Actualizar docs despues de cambios en codigo |
@@ -95,7 +94,6 @@ SaaS Factory VPS incluye un sistema de memoria persistente POR PROYECTO que reem
 | Recurso | Path | Usado por |
 |---------|------|-----------|
 | PRP Template | `.claude/PRPs/prp-base.md` | Skill `prp` |
-| AI Templates | `.claude/skills/ai/references/` | Skill `ai` |
 | Design Systems | `.claude/design-systems/` | Directo (5 sistemas) |
 
 ---

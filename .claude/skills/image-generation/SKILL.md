@@ -3,7 +3,7 @@ name: image-generation
 description: |
   Generar y editar imagenes usando OpenRouter + Gemini. Usar cuando el usuario pide crear,
   generar o editar imagenes, thumbnails, logos, banners, ilustraciones, o cualquier asset visual.
-  Requiere OPENROUTER_API_KEY configurada (via skill /ai setup-base).
+  Requiere OPENROUTER_API_KEY configurada (variable de entorno; ver skill ai).
   Triggers: imagen, image, genera imagen, create image, generate image, foto, picture,
   edita imagen, edit image, thumbnail, banner, logo, ilustracion, dibujo.
 allowed-tools: Read, Write, Edit, Bash, Glob
@@ -12,7 +12,7 @@ allowed-tools: Read, Write, Edit, Bash, Glob
 # Image Generation (OpenRouter + Gemini)
 
 > Generar imagenes desde texto o editar imagenes existentes via OpenRouter API con modelos Gemini.
-> Requiere: `OPENROUTER_API_KEY` en `.env.local` (se configura con skill `/ai setup-base`).
+> Requiere: `OPENROUTER_API_KEY` en `.env.local` (ver skill `ai`).
 
 ---
 

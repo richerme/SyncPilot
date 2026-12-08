@@ -1,6 +1,6 @@
 ---
 name: database
-description: "Todo de base de datos con Prisma: modelos, migraciones, queries, relaciones, indices. Activar cuando el usuario dice: necesito algo de la base de datos, tabla, query, modelo, migracion, relacion."
+description: "Reglas de base de datos de la fábrica (Prisma 6 + PostgreSQL): modelos, relaciones, índices, migraciones en local y en producción, catálogos que producción necesita, seed y queries. Incluye lo que era database-admin. Usar cuando el usuario diga: necesito una tabla, crea el modelo, guardar datos, relación, migración, índice, query, métricas, catálogo de productos o planes, o cuando el contenedor falle al migrar. NO usar para el login ni los modelos de Auth.js (add-login), ni para dar de alta la base o el deploy en Coolify (coolify-deployer)."
 allowed-tools: Read, Write, Edit, Bash
 ---
 

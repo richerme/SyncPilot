@@ -1,6 +1,6 @@
 ---
 name: ai
-description: "Implementar capacidades de IA: chat streaming, RAG con pgvector, vision, tools/funciones, web search, structured outputs. Activar cuando el usuario dice: quiero agregar IA, chat, RAG, busqueda semantica, vision, herramientas de IA."
+description: "Guía corta para meter IA en una app de la fábrica con Vercel AI SDK 4.3 + OpenRouter, el mismo stack de Business OS: texto, JSON con Zod, chat con streaming, herramientas, visión e imágenes por fetch directo, con versiones fijas y el modelo verificado en el catálogo. Usar cuando el usuario diga: agrega IA, quiero un chat, asistente, resume, clasifica, extrae datos, analiza imágenes, genera imágenes dentro de la app. NO usar para una imagen suelta desde la terminal (image-generation), ni para migrar el AI SDK a v5 o posterior (eso va en un PRP aparte). Un RAG con embeddings es una función grande: PRP primero."
 allowed-tools: Read, Write, Edit, Bash
 ---
 
@@ -12,6 +12,5 @@ Lee e implementa las instrucciones completas de este skill desde:
 .claude/skills/ai/SKILL.md
 ```
 
-Los templates de IA viven en `.claude/skills/ai/references/`.
 
 Sigue **exactamente** el flujo definido en ese archivo.
