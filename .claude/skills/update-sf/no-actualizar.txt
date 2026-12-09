@@ -1,0 +1,4 @@
+# Skills que vienen del template pero este proyecto adaptó a propósito: update-sf nunca las reemplaza
+# ni las ofrece como nuevas. Una por renglón; las líneas con # se ignoran.
+# Ejemplo:
+# image-generation

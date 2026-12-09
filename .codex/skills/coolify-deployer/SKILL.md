@@ -1,6 +1,6 @@
 ---
 name: coolify-deployer
-description: "Deploy de aplicaciones en VPS con Coolify: crear app, configurar PostgreSQL, env vars, dominios, deployments. Agente especializado invocado automaticamente para tareas de infraestructura y deploy."
+description: "Desplegar apps Next.js + Prisma en Coolify con el flujo de la fábrica: la imagen se construye en GitHub Actions y se publica en GHCR, y Coolify solo la baja (el VPS nunca construye). Sirve para redesplegar una app cuando el CI no avisó a Coolify o el deploy falló, y para dar de alta una app nueva: app por imagen, base, variables, dominio, chequeo de salud, secretos del repo y primer deploy. Usar cuando el usuario diga: deploy, publica, sube a producción, ponlo en vivo, redespliega, no se actualizó producción, el deploy falló. NO usar para construir la función (prp + bucle-agentico), ni para el CPU o la seguridad del VPS."
 allowed-tools: Read, Write, Bash
 ---
 

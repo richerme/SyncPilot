@@ -1,427 +1,118 @@
 ---
 name: add-emails
-description: |
-  Integra sistema de correos transaccionales con Resend + React Email en tu proyecto Next.js + Prisma.
-  Configura cliente, templates profesionales, batch sending y unsubscribe management.
-
-  Usar cuando: "agrega emails", "add emails", "sistema de correos", "integra Resend",
-  "email transaccional", "enviar correos", "email templates", "notificaciones por email",
-  "welcome email", "correos automaticos", "mailer", "SMTP", "correo".
-
-  Pre-requisito: /add-login (necesita User model en Prisma).
-  NO USAR para: push notifications (usar /add-mobile), email marketing masivo.
-allowed-tools: Bash(npm *), Bash(npx *), Read, Write, Edit, Glob, Grep
+description: "Reglas para mandar correos desde una app Next.js de la fábrica con Resend: API REST (o el SDK con versión exacta), plantillas HTML simples con texto plano, ningún correo ni dato personal en los logs, baja con token firmado y POST one-click (RFC 8058), envíos en lotes de 100 y la baja registrada en la base. Usar cuando el usuario diga: agrega correos, correo de bienvenida, recuperar contraseña por correo, secuencia de correos, Resend, enlace para darse de baja. NO usar para notificaciones push (add-mobile), ni para newsletters o campañas a listas externas (eso va en una herramienta de email marketing, no en la app)."
+allowed-tools: Bash(npm *), Read, Write, Edit, Glob, Grep
 ---
 
-# Add Emails — Resend + React Email
+# Add Emails: reglas para Resend
 
-Integra un sistema de correos transaccionales completo usando Resend como proveedor
-y React Email para templates tipados y profesionales.
+Son reglas, no un tutorial: Resend se usa sin ayuda. Hay dos referencias reales: ProAura
+(`proaura-salud/src/features/emails/enviar.ts`, API REST sin paquete) y El Plan
+(`El Plan de Acción Diario/src/features/emails/templates/`, plantillas HTML).
 
-NO PREGUNTES. Ejecuta el Golden Path completo.
+## Envío
+- **Resend por la API REST con `fetch`,** sin dependencia, como ProAura (`enviar.ts:17-36`):
+  `POST https://api.resend.com/emails` con `Authorization: Bearer <RESEND_API_KEY>` y un cuerpo con
+  `from`, `to`, `subject`, `html`, `text` y, si hace falta, `reply_to` y `headers`. Si prefieres el
+  SDK `resend`, instálalo con versión exacta (`npm install --save-exact resend@<versión>`). El Plan
+  lo tiene con `^6.12.2`, y el `^` sobra.
+- **Todo pasa en el servidor.** Las variables son `RESEND_API_KEY`, `RESEND_FROM_EMAIL` (de un
+  dominio verificado en Resend), `NEXT_PUBLIC_SITE_URL` y `EMAIL_UNSUB_SECRET`. La llave se lee
+  dentro de la función que envía, nunca a nivel de módulo, porque el build en GitHub Actions no la
+  tiene.
+- **Un correo que falla no tumba el flujo** (webhook, registro, compra): la función devuelve
+  `false`, deja el error en el log y el resto sigue, como `enviar()` de ProAura.
+- **Si el correo lo dispara algo que se reintenta** (un webhook de pagos), manda la cabecera
+  `Idempotency-Key` con un id estable, por ejemplo `bienvenida-<orderId>`. Resend la recuerda
+  24 horas.
 
-## Pre-requisitos
+## Plantillas
+- **HTML simple con estilos en línea y tablas, siempre con su versión `text`** (ProAura manda las
+  dos). El Plan arma cada plantilla con funciones que devuelven strings (`base-layout.ts`:
+  `baseLayout`, `ctaButton`, `paragraph`) y cada una devuelve `{ subject, html }`. Nada de React
+  Email: ninguna app lo usa.
+- **Escapa todo dato del usuario que entra al HTML,** como hace ProAura con `esc()` (`enviar.ts:7`).
+  El Plan interpola `name` sin escapar (`templates/welcome.ts:14`): eso no se copia.
+- **Nunca mandes una contraseña por correo** (El Plan lo hace en `templates/welcome.ts:21`). Manda un
+  enlace para crearla, con un token de un solo uso que caduca. ProAura da 1 hora
+  (`enviarRecuperacion`).
+- **Solo los correos de marketing llevan baja** (secuencias, novedades): un enlace visible en el pie
+  y las cabeceras de abajo. Los transaccionales puros (recuperar contraseña, recibo) no la llevan.
 
-1. `/add-login` ejecutado — busca `src/lib/auth.ts`. Si no existe, dile al usuario que ejecute `/add-login` primero.
-2. Paquetes: `npm install resend @react-email/components`
+## Logs
+- **Nunca registres** el correo del destinatario, nombres, el HTML, los tokens ni un asunto con datos
+  personales. Solo el tipo, el id interno del usuario, el status y el id de Resend, como ProAura
+  (`enviar.ts:30`). El Plan imprime `to` (`services/send-email.ts:25,37,41`): no se copia.
 
-## Principios
+## Baja: enlace firmado y one-click (RFC 8058)
+- **Nunca pongas `?userId=` ni `?email=` en el enlace:** cualquiera podría dar de baja a otro.
+- **El token va firmado con HMAC-SHA256** usando `EMAIL_UNSUB_SECRET`, y caduca. La baja tiene que
+  funcionar al menos 30 días después del envío (CAN-SPAM), así que 60 días es buena cifra. Como la
+  baja es idempotente, no hace falta que el token sea de un solo uso.
 
-- **Resend como proveedor.** API simple, React Email nativo, buen free tier.
-- **React Email para templates.** Componentes tipados, preview en dev, inline styles automatico.
-- **Batch sending con rate limiting.** 100 emails por batch, 1s entre batches.
-- **RFC 8058 unsubscribe.** One-click unsubscribe obligatorio para evitar spam filters.
-- **Nunca exponer API key al frontend.** Todo server-side.
+```ts
+import { createHmac, timingSafeEqual } from 'node:crypto'
 
-## Archivos a Crear
+const firmar = (datos: string) => {
+  const secreto = process.env.EMAIL_UNSUB_SECRET
+  if (!secreto) throw new Error('[emails] falta EMAIL_UNSUB_SECRET')
+  return createHmac('sha256', secreto).update(datos).digest('base64url')
+}
 
-### 1. Prisma Schema Update
+export function tokenBaja(userId: string, lista: string, dias = 60): string {
+  const datos = Buffer.from(JSON.stringify({ u: userId, l: lista, exp: Date.now() + dias * 864e5 })).toString('base64url')
+  return `${datos}.${firmar(datos)}`
+}
 
-Add to `prisma/schema.prisma` in the User model:
+export function leerTokenBaja(token: string): { userId: string; lista: string } | null {
+  const [datos, firma] = token.split('.')
+  if (!datos || !firma) return null
+  const a = Buffer.from(firmar(datos)), b = Buffer.from(firma)
+  if (a.length !== b.length || !timingSafeEqual(a, b)) return null
+  const p = JSON.parse(Buffer.from(datos, 'base64url').toString()) as { u: string; l: string; exp: number }
+  return p.exp > Date.now() ? { userId: p.u, lista: p.l } : null
+}
+```
+
+- **Cada correo de marketing lleva su propia URL de baja en las cabeceras:**
+  `List-Unsubscribe: <https://…/api/email/baja?t=TOKEN>` y
+  `List-Unsubscribe-Post: List-Unsubscribe=One-Click`. La URL tiene que ser HTTPS.
+- **`POST /api/email/baja?t=…` lo manda el cliente de correo** (Gmail, Yahoo) sin cookies ni sesión,
+  con el cuerpo `List-Unsubscribe=One-Click`. La ruta verifica el token, registra la baja y responde
+  200 directo: el RFC prohíbe redirigir ese POST. Si el token es inválido o caducó, responde 400.
+- **El `GET` nunca da de baja,** porque los antivirus de correo abren todos los enlaces. Muestra una
+  página con un botón que hace el mismo POST. Si el token caducó, ofrece entrar y gestionar las
+  preferencias desde el perfil.
+- **La baja se registra en la base con `upsert`** (`userId_lista`) y se consulta antes de cada envío.
+  Los eventos `email.bounced` y `email.complained` de Resend también cuentan, con la firma verificada.
 
 ```prisma
-// Add to User model (already exists from add-login):
-//   emailNotificationsEnabled Boolean @default(true)
+model EmailBaja {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lista     String   // 'novedades', 'secuencia'…
+  origen    String   // 'one-click' | 'pagina' | 'perfil' | 'rebote'
+  createdAt DateTime @default(now())
+
+  @@unique([userId, lista])
+}
+// en User: emailBajas EmailBaja[]. Al enviar: where: { emailBajas: { none: { lista } } }
 ```
 
-Then run: `npx prisma migrate dev --name add_email_preferences`
-
-### 2. Resend Client
-
-Archivo: `src/shared/lib/resend.ts`
-
-```typescript
-import { Resend } from 'resend';
-
-let resendClient: Resend | null = null;
-
-export function getResendClient(): Resend {
-  if (!resendClient) {
-    const apiKey = process.env.RESEND_API_KEY;
-    if (!apiKey) throw new Error('RESEND_API_KEY not configured');
-    resendClient = new Resend(apiKey);
-  }
-  return resendClient;
-}
-
-const fromName = process.env.RESEND_FROM_NAME || 'My App';
-const fromEmail = process.env.RESEND_FROM_EMAIL || 'noreply@example.com';
-
-export const EMAIL_FROM = `${fromName} <${fromEmail}>`;
-export const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000';
-```
-
-### 3. Email Service
-
-Archivo: `src/features/email/services/emailService.ts`
-
-```typescript
-import { getResendClient, EMAIL_FROM, SITE_URL } from '@/shared/lib/resend';
-
-interface SendEmailParams {
-  to: string;
-  subject: string;
-  react: React.ReactElement;
-  userId?: string;
-}
-
-interface BatchRecipient {
-  user_id: string;
-  email: string;
-}
-
-export async function sendEmail({ to, subject, react, userId }: SendEmailParams) {
-  const resend = getResendClient();
-
-  const headers: Record<string, string> = {};
-  if (userId) {
-    const unsubUrl = `${SITE_URL}/api/email/unsubscribe?userId=${userId}&type=general`;
-    headers['List-Unsubscribe'] = `<${unsubUrl}>`;
-    headers['List-Unsubscribe-Post'] = 'List-Unsubscribe=One-Click';
-  }
-
-  const { data, error } = await resend.emails.send({
-    from: EMAIL_FROM,
-    to,
-    subject,
-    react,
-    headers,
-  });
-
-  if (error) throw error;
-  return data;
-}
-
-export async function sendBatchEmails(
-  recipients: BatchRecipient[],
-  renderEmail: (recipient: BatchRecipient) => {
-    subject: string;
-    react: React.ReactElement;
-  },
-  batchSize = 100,
-  delayMs = 1000
-) {
-  const batches = chunkArray(recipients, batchSize);
-  let sent = 0;
-  let failed = 0;
-  const errors: string[] = [];
-
-  for (let i = 0; i < batches.length; i++) {
-    const batch = batches[i];
-
-    const emails = batch.map((recipient) => {
-      const { subject, react } = renderEmail(recipient);
-      const unsubUrl = `${SITE_URL}/api/email/unsubscribe?userId=${recipient.user_id}&type=general`;
-
-      return {
-        from: EMAIL_FROM,
-        to: recipient.email,
-        subject,
-        react,
-        headers: {
-          'List-Unsubscribe': `<${unsubUrl}>`,
-          'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
-        },
-      };
-    });
-
-    try {
-      const resend = getResendClient();
-      await resend.batch.send(emails);
-      sent += batch.length;
-    } catch (err: any) {
-      failed += batch.length;
-      errors.push(err.message || 'Batch send failed');
-    }
-
-    // Rate limit between batches
-    if (i < batches.length - 1) {
-      await new Promise((r) => setTimeout(r, delayMs));
-    }
-  }
-
-  return { sent, failed, errors };
-}
-
-function chunkArray<T>(array: T[], size: number): T[][] {
-  const chunks: T[][] = [];
-  for (let i = 0; i < array.length; i += size) {
-    chunks.push(array.slice(i, i + size));
-  }
-  return chunks;
-}
-```
-
-### 4. Welcome Email Template
-
-Archivo: `src/features/email/templates/WelcomeEmail.tsx`
-
-Este es un template de ejemplo. El usuario creara los suyos siguiendo este patron.
-
-```tsx
-import {
-  Html,
-  Head,
-  Body,
-  Container,
-  Section,
-  Text,
-  Link,
-  Preview,
-  Hr,
-} from '@react-email/components';
-
-interface WelcomeEmailProps {
-  userName: string;
-  appName: string;
-  loginUrl: string;
-}
-
-export default function WelcomeEmail({
-  userName = 'Usuario',
-  appName = 'My App',
-  loginUrl = 'https://example.com/login',
-}: WelcomeEmailProps) {
-  return (
-    <Html>
-      <Head />
-      <Preview>
-        Bienvenido a {appName}
-      </Preview>
-      <Body style={main}>
-        <Container style={container}>
-          <Section style={header}>
-            <Text style={headerText}>{appName}</Text>
-          </Section>
-
-          <Section style={content}>
-            <Text style={heading}>Bienvenido, {userName}</Text>
-            <Text style={paragraph}>
-              Tu cuenta esta lista. Ya puedes acceder a todo el contenido.
-            </Text>
-
-            <Section style={buttonContainer}>
-              <Link href={loginUrl} style={button}>
-                Acceder a {appName}
-              </Link>
-            </Section>
-          </Section>
-
-          <Hr style={divider} />
-
-          <Section style={footer}>
-            <Text style={footerText}>
-              Recibiste este email porque creaste una cuenta en {appName}.
-            </Text>
-          </Section>
-        </Container>
-      </Body>
-    </Html>
-  );
-}
-
-const main: React.CSSProperties = {
-  backgroundColor: '#0f0f13',
-  fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
-};
-
-const container: React.CSSProperties = {
-  maxWidth: '560px',
-  margin: '40px auto',
-};
-
-const header: React.CSSProperties = {
-  backgroundColor: '#09090b',
-  padding: '24px 32px',
-  borderRadius: '12px 12px 0 0',
-  textAlign: 'center' as const,
-};
-
-const headerText: React.CSSProperties = {
-  color: '#f4f4f5',
-  fontSize: '18px',
-  fontWeight: 'bold',
-  margin: 0,
-};
-
-const content: React.CSSProperties = {
-  backgroundColor: '#18181b',
-  padding: '32px',
-};
-
-const heading: React.CSSProperties = {
-  color: '#f4f4f5',
-  fontSize: '24px',
-  fontWeight: 'bold',
-  margin: '0 0 16px 0',
-};
-
-const paragraph: React.CSSProperties = {
-  color: '#a1a1aa',
-  fontSize: '16px',
-  lineHeight: '1.6',
-  margin: '0 0 24px 0',
-};
-
-const buttonContainer: React.CSSProperties = {
-  textAlign: 'center' as const,
-  margin: '32px 0',
-};
-
-const button: React.CSSProperties = {
-  backgroundColor: '#683ACC',
-  color: '#ffffff',
-  padding: '12px 32px',
-  borderRadius: '8px',
-  textDecoration: 'none',
-  fontSize: '16px',
-  fontWeight: 'bold',
-};
-
-const divider: React.CSSProperties = {
-  borderColor: '#27272a',
-  margin: 0,
-};
-
-const footer: React.CSSProperties = {
-  backgroundColor: '#09090b',
-  padding: '16px 32px',
-  borderRadius: '0 0 12px 12px',
-};
-
-const footerText: React.CSSProperties = {
-  color: '#71717a',
-  fontSize: '12px',
-  textAlign: 'center' as const,
-  margin: 0,
-};
-```
-
-### 5. Unsubscribe Route
-
-Archivo: `src/app/api/email/unsubscribe/route.ts`
-
-```typescript
-import { NextRequest, NextResponse } from 'next/server';
-import { prisma } from '@/lib/db';
-
-// GET: User clicks unsubscribe link in email
-export async function GET(request: NextRequest) {
-  const userId = request.nextUrl.searchParams.get('userId');
-
-  if (!userId) {
-    return NextResponse.redirect(new URL('/', request.url));
-  }
-
-  await prisma.user.update({
-    where: { id: userId },
-    data: { emailNotificationsEnabled: false },
-  });
-
-  return NextResponse.redirect(new URL('/email-unsubscribed', request.url));
-}
-
-// POST: RFC 8058 one-click unsubscribe (email client initiated)
-export async function POST(request: NextRequest) {
-  const userId = request.nextUrl.searchParams.get('userId');
-
-  if (!userId) {
-    return NextResponse.json({ error: 'Invalid userId' }, { status: 400 });
-  }
-
-  await prisma.user.update({
-    where: { id: userId },
-    data: { emailNotificationsEnabled: false },
-  });
-
-  return NextResponse.json({ success: true });
-}
-```
-
-### 6. Unsubscribe Confirmation Page
-
-Archivo: `src/app/email-unsubscribed/page.tsx`
-
-```tsx
-export default function EmailUnsubscribedPage() {
-  return (
-    <div className="min-h-screen flex items-center justify-center p-4">
-      <div className="max-w-md w-full text-center space-y-4">
-        <h1 className="text-2xl font-bold">Email desactivado</h1>
-        <p className="text-muted-foreground">
-          Ya no recibiras notificaciones por email.
-          Puedes reactivarlas desde tu perfil en cualquier momento.
-        </p>
-      </div>
-    </div>
-  );
-}
-```
-
-## Flujo de Ejecucion
-
-1. Verificar que `/add-login` fue ejecutado (buscar `src/lib/auth.ts`).
-2. Instalar: `npm install resend @react-email/components`
-3. Actualizar Prisma schema con campo `emailNotificationsEnabled` en User.
-4. Crear TODOS los archivos listados.
-5. Aplicar migracion: `npx prisma migrate dev --name add_email_preferences`
-6. Mostrar mensaje final.
-
-## Mensaje Final
-
-```
-Sistema de emails integrado con Resend
-
-Archivos creados:
-  prisma/schema.prisma (emailNotificationsEnabled field)
-  src/shared/lib/resend.ts
-  src/features/email/services/emailService.ts
-  src/features/email/templates/WelcomeEmail.tsx
-  src/app/api/email/unsubscribe/route.ts
-  src/app/email-unsubscribed/page.tsx
-
-Configura en .env.local:
-  RESEND_API_KEY=re_xxx
-  RESEND_FROM_NAME=Mi App
-  RESEND_FROM_EMAIL=noreply@midominio.com
-  NEXT_PUBLIC_SITE_URL=https://midominio.com
-
-Pasos siguientes:
-  1. Crea cuenta en https://resend.com
-  2. Verifica tu dominio (DNS records)
-  3. Copia la API key a .env.local
-  4. Usa sendEmail() para enviar correos individuales
-  5. Usa sendBatchEmails() para envios masivos (100/batch, rate limited)
-  6. Crea nuevos templates copiando WelcomeEmail.tsx como base
-
-Ejemplo de uso:
-  import { sendEmail } from '@/features/email/services/emailService';
-  import WelcomeEmail from '@/features/email/templates/WelcomeEmail';
-
-  await sendEmail({
-    to: 'user@example.com',
-    subject: 'Bienvenido!',
-    react: WelcomeEmail({ userName: 'Daniel', appName: 'Mi App', loginUrl: '...' }),
-    userId: user.id,  // Para link de unsubscribe
-  });
-```
+## Lotes
+- **Para enviar a muchos usa `POST https://api.resend.com/emails/batch`** (o `resend.batch.send`),
+  con un máximo de 100 correos por llamada y 1 segundo de espera entre lotes. Cada correo lleva su
+  propio `to` y sus propias cabeceras de baja; nunca pongas a todos en `to` ni en `cc`. Batch no
+  admite adjuntos.
+- **Filtra las bajas antes de armar los lotes** y corre los envíos largos en una tarea programada del
+  servidor, no en la petición del usuario. En el log, solo el lote, el status y los conteos.
+
+## Verificación
+- **En Gmail, «Mostrar original» de un correo real:** DKIM en `PASS`, las dos cabeceras presentes y
+  cubiertas por el `h=` de la firma DKIM (el RFC 8058 lo exige para ofrecer el one-click).
+- **Simula el one-click desde Node:** un `fetch` POST a la URL de baja con el cuerpo
+  `List-Unsubscribe=One-Click` (`application/x-www-form-urlencoded`) responde 200 y crea la fila. El
+  token alterado responde 400, y el GET no cambia nada.
+- **Revisa los `console.*` de `src/features/emails/`:** ninguno debe llevar `to`, un correo ni un
+  nombre.

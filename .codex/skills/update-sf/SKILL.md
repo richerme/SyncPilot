@@ -1,6 +1,6 @@
 ---
 name: update-sf
-description: "Actualizar SaaS Factory VPS a la ultima version disponible. Activar cuando el usuario dice: actualiza la factory, update saas factory, nuevas versiones de skills."
+description: "Actualizar las skills que vienen del template SaaS Factory VPS, una por una y con diff, sin borrar nada propio del proyecto. Activar cuando el usuario dice: actualiza el template, hay nueva version, update SaaS Factory, quiero la ultima version. Nunca reemplaza .claude/ completa."
 allowed-tools: Read, Write, Edit, Bash, Grep, Glob
 ---
 

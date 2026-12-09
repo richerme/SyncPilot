@@ -16,7 +16,7 @@ ADVERTENCIA: OPERACION DESTRUCTIVA
 Este comando eliminara PERMANENTEMENTE:
 - .claude/skills/ (skills del proyecto)
 - .claude/design-systems/ (sistemas de diseno)
-- .claude/skills/ai/references/ (AI templates)
+- .claude/skills/ai/ (guia de IA)
 - .claude/PRPs/ (templates PRP)
 - .mcp.json (configuracion de MCPs)
 - CLAUDE.md (system prompt)
@@ -169,7 +169,7 @@ Eject completado.
 Eliminado:
 - .claude/skills/ (skills del proyecto)
 - .claude/design-systems/ (sistemas de diseno)
-- .claude/skills/ai/references/ (AI templates)
+- .claude/skills/ai/ (guia de IA)
 - .claude/PRPs/ (templates PRP)
 - .mcp.json (configuracion MCPs)
 - CLAUDE.md (system prompt)

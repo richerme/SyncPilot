@@ -1,290 +1,50 @@
 ---
 name: database
-description: "Todo lo relacionado con la base de datos: crear modelos Prisma, migraciones, queries, relaciones, indices, y operaciones CRUD. Activar cuando el usuario dice: necesito una tabla, crear modelo, base de datos, guardar datos, relaciones, migracion, query, o cualquier operacion de BD."
+description: "Reglas de base de datos de la fábrica (Prisma 6 + PostgreSQL): modelos, relaciones, índices, migraciones en local y en producción, catálogos que producción necesita, seed y queries. Incluye lo que era database-admin. Usar cuando el usuario diga: necesito una tabla, crea el modelo, guardar datos, relación, migración, índice, query, métricas, catálogo de productos o planes, o cuando el contenedor falle al migrar. NO usar para el login ni los modelos de Auth.js (add-login), ni para dar de alta la base o el deploy en Coolify (coolify-deployer)."
 allowed-tools: Read, Write, Edit, Bash
 ---
 
-# Database: Prisma + PostgreSQL
+# Base de datos: Prisma + PostgreSQL
 
-Gestiona todo lo relacionado con la base de datos usando Prisma ORM y PostgreSQL.
+Prisma ya lo conoces. Aquí van solo las reglas de la fábrica, varias salieron de fallas en producción.
 
-**NO preguntes. Ejecuta el patron correcto.**
+## Schema
+- Cada relación lleva su `@relation(fields: [...], references: [...])` y un `onDelete` explícito (`Cascade` si el hijo no tiene sentido sin el padre).
+- **`@@index` en cada foreign key** (`@@index([userId])`): Postgres no las indexa solo. Un índice compuesto que empieza por la FK también cuenta (`@@index([tenantId, status])`). Agrega índices para los campos por los que filtras u ordenas.
+- Las reglas de datos van en el schema, no solo en el código: `@unique`, `@@unique([a, b])`, enums para valores fijos, `Decimal` (o centavos en `Int`) para dinero, nunca `Float`.
+- Un solo cliente Prisma: el singleton de `src/lib/db.ts` (guardado en `globalThis` fuera de producción). Nunca `new PrismaClient()` en una ruta, acción o servicio.
 
----
+## Migraciones
+- Toda la estructura vive en `prisma/migrations/`. En local: `npx prisma migrate dev --name <que_cambia>`, y la carpeta de la migración se commitea con el cambio.
+- En producción las migraciones corren solas **al arrancar el contenedor** con `migrate deploy`. Nunca a mano desde tu máquina.
+- Con Prisma ≥ 6.6, `npx prisma migrate deploy` falla dentro del contenedor: el standalone no trae las dependencias de `@prisma/config` y muere con «Cannot find module 'effect'». El patrón bueno es la etapa `prisma-cli` del Dockerfile de ProAura:
 
-## Setup Inicial
+```dockerfile
+# misma imagen base que las otras etapas del Dockerfile
+FROM node:22-alpine AS prisma-cli
+WORKDIR /prisma-cli
+RUN npm init -y >/dev/null && npm install --no-audit --no-fund prisma@<misma versión exacta del package.json>
 
-### PostgreSQL Local (desarrollo)
-
-```bash
-# Levantar PostgreSQL con Docker Compose
-docker compose up -d
-
-# Verificar conexion
-npx prisma db push
+# en la etapa runner
+COPY --from=prisma-cli /prisma-cli/node_modules ./prisma-cli/node_modules
+CMD ["sh", "-c", "node ./prisma-cli/node_modules/prisma/build/index.js migrate deploy --schema ./prisma/schema.prisma && node server.js"]
 ```
 
-### Variables de Entorno
+- Usa `&&` en el CMD: si la migración falla, el contenedor no arranca con un esquema a medias. Con `;` el error queda escondido.
+- `prisma` y `@prisma/client` van con la misma versión exacta, sin `^`.
+- **Nunca en producción:** `prisma db push`, `prisma migrate reset` ni SQL escrito a mano contra la base. Tampoco uses `db push` para «verificar la conexión», porque cambia el esquema sin dejar migración. Para probar la conexión usa `npx prisma migrate status`.
+- Una migración que ya corrió en producción no se edita: se crea otra.
+- Antes de commitear un cambio destructivo (borrar o renombrar una columna, NOT NULL nueva en una tabla con filas), lee el `migration.sql`. Si pierde datos, divídelo en dos migraciones: primero agregar y copiar, después quitar.
 
-```env
-DATABASE_URL="postgresql://postgres:postgres@localhost:5432/myapp?schema=public"
-```
+## Catálogos y seed
+- Lo que producción necesita para funcionar (productos, planes, especialidades, países) va en una **migración**, nunca en el seed. Producción solo corre `migrate deploy` y el seed nunca se ejecuta allá. ProAura se quedó sin especialidades así, y el webhook de su primera compra falló por una FK (PR #5, migración `20261201003000_semillas_catalogos`).
+- Cómo hacerlo: `npx prisma migrate dev --create-only --name catalogos`, escribe en el `migration.sql` los `INSERT ... ON CONFLICT ("id") DO UPDATE SET ...` (idempotentes) y aplícala con `npx prisma migrate dev`. En local la aplica la misma migración, sin pasar por el seed.
+- En los catálogos usa ids estables y legibles (`'medicina-general'`), no cuid, para que el código y las FK los puedan nombrar.
+- `prisma/seed.ts` es solo para datos de prueba en local: nada de catálogos de producción ni datos de personas reales.
 
-En produccion (Coolify), la `DATABASE_URL` apunta a la base de datos PostgreSQL creada en Coolify.
-
----
-
-## Schema Prisma (prisma/schema.prisma)
-
-### Patron: Agregar un Modelo
-
-```prisma
-model Product {
-  id          String   @id @default(cuid())
-  name        String
-  description String?
-  price       Float
-  active      Boolean  @default(true)
-  userId      String
-  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
-
-  @@index([userId])
-}
-```
-
-### Relaciones Comunes
-
-```prisma
-// One-to-Many
-model User {
-  id       String    @id @default(cuid())
-  posts    Post[]
-}
-
-model Post {
-  id       String @id @default(cuid())
-  userId   String
-  user     User   @relation(fields: [userId], references: [id], onDelete: Cascade)
-  @@index([userId])
-}
-
-// Many-to-Many
-model Post {
-  id         String     @id @default(cuid())
-  categories Category[]
-}
-
-model Category {
-  id    String @id @default(cuid())
-  name  String @unique
-  posts Post[]
-}
-
-// One-to-One
-model User {
-  id      String   @id @default(cuid())
-  profile Profile?
-}
-
-model Profile {
-  id     String @id @default(cuid())
-  userId String @unique
-  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
-}
-```
-
-### Tipos de Campo
-
-| Prisma | PostgreSQL | Uso |
-|--------|-----------|-----|
-| `String` | `TEXT` | Texto |
-| `Int` | `INTEGER` | Numeros enteros |
-| `Float` | `DOUBLE PRECISION` | Decimales |
-| `Boolean` | `BOOLEAN` | Si/No |
-| `DateTime` | `TIMESTAMP(3)` | Fechas |
-| `Json` | `JSONB` | Objetos complejos |
-| `Enum` | `ENUM` | Valores fijos |
-
----
-
-## Comandos Prisma
-
-```bash
-# Desarrollo: crear migracion + aplicar + regenerar cliente
-npx prisma migrate dev --name nombre_descriptivo
-
-# Produccion: solo aplicar migraciones pendientes
-npx prisma migrate deploy
-
-# Regenerar cliente (despues de cambiar schema)
-npx prisma generate
-
-# Push rapido sin migracion (solo dev, pierde datos)
-npx prisma db push
-
-# UI visual para explorar/editar datos
-npx prisma studio
-
-# Reset completo (DESTRUCTIVO)
-npx prisma migrate reset
-```
-
----
-
-## Operaciones CRUD
-
-### Crear
-
-```typescript
-import { prisma } from '@/lib/db'
-
-// Crear uno
-const user = await prisma.user.create({
-  data: { email: 'user@example.com', name: 'Juan' },
-})
-
-// Crear con relaciones
-const post = await prisma.post.create({
-  data: {
-    title: 'Mi Post',
-    userId: user.id,
-    categories: { connect: [{ id: 'cat1' }] },
-  },
-  include: { categories: true },
-})
-
-// Crear muchos
-await prisma.user.createMany({
-  data: [
-    { email: 'a@example.com', name: 'A' },
-    { email: 'b@example.com', name: 'B' },
-  ],
-})
-```
-
-### Leer
-
-```typescript
-// Uno por ID
-const user = await prisma.user.findUnique({ where: { id: 'xxx' } })
-
-// Listar con filtros
-const users = await prisma.user.findMany({
-  where: { active: true },
-  orderBy: { createdAt: 'desc' },
-  take: 10,
-  skip: 0,
-})
-
-// Con relaciones
-const user = await prisma.user.findUnique({
-  where: { id: 'xxx' },
-  include: { posts: true, profile: true },
-})
-
-// Contar
-const count = await prisma.user.count({ where: { active: true } })
-```
-
-### Filtros
-
-```typescript
-where: { active: true, role: 'ADMIN' }                    // AND
-where: { OR: [{ email: { contains: 'gmail' } }] }         // OR
-where: { name: { contains: 'juan', mode: 'insensitive' } } // Case insensitive
-where: { price: { gte: 10, lte: 100 } }                   // Rango
-where: { role: { in: ['ADMIN', 'MOD'] } }                  // En lista
-where: { deletedAt: null }                                  // Nulo
-where: { posts: { some: { published: true } } }            // Por relacion
-```
-
-### Actualizar
-
-```typescript
-const user = await prisma.user.update({
-  where: { id: 'xxx' },
-  data: { name: 'Nuevo Nombre' },
-})
-
-// Upsert
-const user = await prisma.user.upsert({
-  where: { email: 'user@example.com' },
-  update: { name: 'Actualizado' },
-  create: { email: 'user@example.com', name: 'Nuevo' },
-})
-```
-
-### Eliminar
-
-```typescript
-await prisma.user.delete({ where: { id: 'xxx' } })
-await prisma.user.deleteMany({ where: { active: false } })
-```
-
----
-
-## Transacciones
-
-```typescript
-const result = await prisma.$transaction(async (tx) => {
-  const user = await tx.user.create({ data: { email: 'a@b.com', name: 'A' } })
-  const post = await tx.post.create({ data: { title: 'Post', userId: user.id } })
-  return { user, post }
-})
-```
-
----
-
-## Patron: Server Action con Prisma
-
-```typescript
-'use server'
-
-import { prisma } from '@/lib/db'
-import { auth } from '@/lib/auth'
-import { z } from 'zod'
-
-const CreateProductSchema = z.object({
-  name: z.string().min(1).max(200),
-  price: z.number().positive(),
-})
-
-export async function createProduct(formData: FormData) {
-  const session = await auth()
-  if (!session?.user?.id) return { error: 'No autenticado' }
-
-  const parsed = CreateProductSchema.safeParse({
-    name: formData.get('name'),
-    price: Number(formData.get('price')),
-  })
-
-  if (!parsed.success) return { error: parsed.error.flatten() }
-
-  const product = await prisma.product.create({
-    data: { ...parsed.data, userId: session.user.id },
-  })
-
-  return { success: true, product }
-}
-```
-
----
-
-## Principios
-
-- **Siempre migraciones**: `npx prisma migrate dev` para cada cambio de schema
-- **Indices**: Agregar `@@index` en campos que se usan para filtrar/ordenar
-- **onDelete: Cascade**: En relaciones donde el hijo no tiene sentido sin el padre
-- **Validacion con Zod**: Siempre validar datos de usuario antes de pasar a Prisma
-- **Transacciones**: Para operaciones que deben ser atomicas
-- **No SQL manual**: Usar Prisma client para todo. SQL raw solo para queries de metricas
-
-## Workflow
-
-1. **Definir modelo** en `prisma/schema.prisma`
-2. **Crear migracion**: `npx prisma migrate dev --name add_products`
-3. **Implementar CRUD** en Server Actions
-4. **Validar** con Zod
-5. **Verificar** con `npx prisma studio`
+## Queries
+- Valida con Zod lo que manda el usuario antes de pasarlo a Prisma.
+- Los datos de un usuario se filtran siempre por el id de la sesión (`where: { userId: session.user.id }`), nunca por un id que llegue del cliente.
+- Las operaciones que deben pasar juntas van en `prisma.$transaction`.
+- SQL crudo solo para métricas, siempre parametrizado con la plantilla ``prisma.$queryRaw`... ${valor}` ``. Nunca `$queryRawUnsafe` ni strings concatenados.
+- Si la fila es grande (Json, textos largos), usa `select` y pide solo los campos que vas a usar.

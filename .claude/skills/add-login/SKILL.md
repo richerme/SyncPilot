@@ -1,424 +1,150 @@
 ---
 name: add-login
-description: "Inyectar sistema de autenticacion completo: login, signup, password reset, profiles, Google OAuth. Activar cuando el usuario dice: necesito login, agregar registro, autenticacion, que los usuarios puedan entrar, crear cuentas, o proteger rutas."
+description: "Login de la fábrica con Auth.js v5 (next-auth 5.0.0-beta.32 fija): registro y entrada con correo y contraseña validados con Zod, Google opcional, sesión JWT y rutas protegidas con src/proxy.ts de Next 16. Usar cuando el usuario diga: necesito login, registro, que los usuarios creen cuenta, autenticación, proteger rutas, entrar con Google. NO usar para recuperar contraseña ni verificar correo (esta skill no los construye: van aparte, con add-emails), ni para los modelos de negocio (database)."
 allowed-tools: Read, Write, Edit, Bash
 ---
 
-# Sistema de Autenticacion Completo
+# Login con Auth.js v5
 
-Inyecta autenticacion B2B production-ready con Auth.js v5 + Prisma + Next.js 16.
+**NO preguntes. Ejecuta el camino completo.** Construye login, registro, logout, Google opcional y rutas protegidas. Recuperar la contraseña no entra aquí.
 
-**NO preguntes. Ejecuta el Golden Path completo.**
+## Reglas
+1. **Versión fija:** `next-auth@5.0.0-beta.32`, sin `^`. La beta.30 trae 2 CVE críticos y ProAura corre la beta.32 (`proaura-salud/package.json`). Si quieres subir de beta, revisa antes sus avisos de seguridad.
+2. **Next 16 usa `src/proxy.ts`, no `middleware.ts`.** Borra el `src/middleware.ts` del template. El proxy solo redirige rápido: cada página, Server Action o Route Handler que lea datos privados llama a `auth()` por su cuenta. El layout no basta, porque no se vuelve a ejecutar en cada navegación.
+3. **Zod** en el registro y en `authorize()`: correo `trim().toLowerCase().email().max(120)` y contraseña de 8 a 72 caracteres (bcrypt corta a los 72 bytes).
+4. **`trustHost: true`.** Detrás de Traefik/Coolify, sin esto Auth.js rechaza el host (UntrustedHost) en producción.
+5. **Sin enumeración de correos.** El login responde lo mismo si el correo no existe, no tiene contraseña o la contraseña falla (ProAura: `src/features/cuenta/credenciales.ts`). El registro nunca dice «ese correo ya está registrado»: usa el mensaje neutro de abajo. Sin verificación por correo, el registro no puede ser 100 % neutro. Si eso importa, agrega verificación con add-emails, con la misma respuesta «revisa tu correo» en los dos casos.
+6. **HTTP 431: el avatar nunca entra al JWT.** NextAuth copia `user.image` a `token.picture`; con una imagen grande la cookie rebasa el límite de cabeceras. Pon `image: null` en `authorize`, `delete token.picture` en `jwt` y `session.user.image = null` en `session`. La foto vive en almacenamiento de objetos (volumen de Coolify o S3/R2), y en `User.image` queda solo una URL corta. Nunca se arregla subiendo el límite de cabeceras.
+7. Nunca actives `allowDangerousEmailAccountLinking`: uniría una cuenta de Google con una de contraseña solo porque el correo coincide.
 
----
-
-## Contexto Tecnico
-
-**Auth.js v5 (NextAuth):**
-- Config en `src/lib/auth.ts` con PrismaAdapter
-- Route handler en `src/app/api/auth/[...nextauth]/route.ts`
-- Middleware en `src/middleware.ts` para proteger rutas
-- Providers: Credentials (email/password) + Google OAuth
-
-**Prisma:**
-- Modelos User, Account, Session, VerificationToken ya existen en `prisma/schema.prisma`
-- PrismaAdapter conecta Auth.js con la BD automaticamente
-
-**Patron Profiles:**
-- Auth.js guarda datos basicos en `User` (name, email, image)
-- Para datos adicionales, extender el modelo User en Prisma
-
----
-
-## Archivos a Crear/Modificar
-
-### 1. Verificar `prisma/schema.prisma`
-
-Los modelos de Auth.js ya deben existir. Si no, agregarlos:
-
-```prisma
-model User {
-  id            String    @id @default(cuid())
-  name          String?
-  email         String    @unique
-  emailVerified DateTime?
-  image         String?
-  hashedPassword String?
-  accounts      Account[]
-  sessions      Session[]
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
-}
-```
-
-> **Importante:** Agregar campo `hashedPassword String?` para login con email/password.
-
-### 2. Instalar bcryptjs
-
+## 1. Dependencias y schema
 ```bash
-npm install bcryptjs
-npm install -D @types/bcryptjs
+npm install --save-exact next-auth@5.0.0-beta.32 bcryptjs@3.0.3
+# zod: usa el que ya tenga el proyecto; si no hay, zod@3.25.76 (el de BOS; la skill ai necesita zod 3)
 ```
+- bcryptjs 3 trae sus tipos: no instales `@types/bcryptjs`.
+- Para Google, fija también `@auth/prisma-adapter` en versión exacta. `npm ls @auth/core` debe mostrar una sola versión (next-auth beta.32 usa `@auth/core` 0.41.3).
+- En `prisma/schema.prisma` agrega `hashedPassword String?` a `User` y corre `npx prisma migrate dev --name login_con_password` (reglas de la skill database).
 
-### 3. Actualizar `src/lib/auth.ts`
-
-```typescript
+## 2. `src/lib/auth.ts`
+```ts
 import NextAuth from 'next-auth'
-import Google from 'next-auth/providers/google'
 import Credentials from 'next-auth/providers/credentials'
+import Google from 'next-auth/providers/google'
 import { PrismaAdapter } from '@auth/prisma-adapter'
-import { prisma } from '@/lib/db'
 import bcrypt from 'bcryptjs'
+import { z } from 'zod'
+import { prisma } from '@/lib/db'
+
+export const Credenciales = z.object({
+  email: z.string().trim().toLowerCase().email().max(120),
+  password: z.string().min(8).max(72),
+})
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
-  adapter: PrismaAdapter(prisma),
+  trustHost: true,
+  adapter: PrismaAdapter(prisma), // solo hace falta con Google
+  session: { strategy: 'jwt' }, // Credentials exige JWT
+  pages: { signIn: '/login' },
   providers: [
-    Google,
+    Google, // lee AUTH_GOOGLE_ID y AUTH_GOOGLE_SECRET; quítalo (y el adapter) si no hay Google
     Credentials({
-      credentials: {
-        email: { label: 'Email', type: 'email' },
-        password: { label: 'Password', type: 'password' },
-      },
-      async authorize(credentials) {
-        if (!credentials?.email || !credentials?.password) return null
-
-        const user = await prisma.user.findUnique({
-          where: { email: credentials.email as string },
-        })
-
-        if (!user?.hashedPassword) return null
-
-        const isValid = await bcrypt.compare(
-          credentials.password as string,
-          user.hashedPassword,
-        )
-
-        if (!isValid) return null
-
-        return { id: user.id, email: user.email, name: user.name, image: user.image }
+      credentials: { email: {}, password: {} },
+      async authorize(c) {
+        const p = Credenciales.safeParse(c)
+        if (!p.success) return null
+        const u = await prisma.user.findUnique({ where: { email: p.data.email } })
+        if (!u?.hashedPassword || !(await bcrypt.compare(p.data.password, u.hashedPassword))) return null
+        return { id: u.id, email: u.email, name: u.name, image: null } // regla 6
       },
     }),
   ],
-  session: { strategy: 'jwt' },
-  pages: {
-    signIn: '/login',
-  },
   callbacks: {
-    async jwt({ token, user }) {
-      if (user) token.id = user.id
+    jwt({ token, user }) {
+      if (user?.id) token.uid = user.id
+      delete token.picture // regla 6
       return token
     },
-    async session({ session, token }) {
-      if (session.user) session.user.id = token.id as string
+    session({ session, token }) {
+      if (typeof token.uid === 'string') session.user.id = token.uid
+      session.user.image = null // regla 6
       return session
     },
   },
 })
 ```
+La ruta `src/app/api/auth/[...nextauth]/route.ts` del template se queda igual: `export const { GET, POST } = handlers`.
 
-### 4. `src/middleware.ts`
+## 3. `src/proxy.ts` (y borrar `src/middleware.ts`)
+```ts
+import { NextResponse } from 'next/server'
+import { auth } from '@/lib/auth'
 
-```typescript
-export { auth as middleware } from '@/lib/auth'
+export default auth((req) => {
+  if (!req.auth) return NextResponse.redirect(new URL('/login', req.nextUrl.origin))
+})
 
-export const config = {
-  matcher: [
-    '/dashboard/:path*',
-    '/settings/:path*',
-  ],
-}
+export const config = { matcher: ['/dashboard/:path*', '/settings/:path*'] }
 ```
+En Next 16 el proxy corre en Node, así que importar `@/lib/auth` (con Prisma y bcryptjs) ya no obliga a partir la config para Edge.
 
-### 5. `src/app/api/auth/[...nextauth]/route.ts`
-
-```typescript
-import { handlers } from '@/lib/auth'
-
-export const { GET, POST } = handlers
-```
-
-### 6. `src/actions/auth.ts`
-
-```typescript
+## 4. `src/features/auth/actions.ts`
+```ts
 'use server'
 
-import { prisma } from '@/lib/db'
-import { signIn, signOut } from '@/lib/auth'
+import { AuthError } from 'next-auth'
+import { Prisma } from '@prisma/client'
 import bcrypt from 'bcryptjs'
+import { z } from 'zod'
+import { prisma } from '@/lib/db'
+import { Credenciales, signIn, signOut } from '@/lib/auth'
 
-export async function login(formData: FormData) {
+type Estado = { error?: string }
+const MENSAJE_LOGIN = 'Correo o contraseña incorrectos.'
+const MENSAJE_REGISTRO = 'No pudimos crear la cuenta con esos datos. Si ya tienes una, inicia sesión.'
+const Registro = Credenciales.extend({ name: z.string().trim().min(1).max(80) })
+
+export async function entrar(_: Estado, f: FormData): Promise<Estado> {
   try {
-    await signIn('credentials', {
-      email: formData.get('email') as string,
-      password: formData.get('password') as string,
-      redirectTo: '/dashboard',
-    })
-  } catch (error) {
-    if ((error as Error).message?.includes('NEXT_REDIRECT')) throw error
-    return { error: 'Credenciales invalidas' }
+    await signIn('credentials', { email: String(f.get('email') ?? ''), password: String(f.get('password') ?? ''), redirectTo: '/dashboard' })
+  } catch (e) {
+    if (e instanceof AuthError) return { error: MENSAJE_LOGIN }
+    throw e // el redirect de un login correcto
   }
+  return {}
 }
 
-export async function signup(formData: FormData) {
-  const email = formData.get('email') as string
-  const password = formData.get('password') as string
-  const name = formData.get('name') as string
-
-  const exists = await prisma.user.findUnique({ where: { email } })
-  if (exists) return { error: 'El email ya esta registrado' }
-
-  const hashedPassword = await bcrypt.hash(password, 12)
-
-  await prisma.user.create({
-    data: { email, name, hashedPassword },
-  })
-
-  await signIn('credentials', {
-    email,
-    password,
-    redirectTo: '/dashboard',
-  })
+export async function registrar(_: Estado, f: FormData): Promise<Estado> {
+  const p = Registro.safeParse({ name: f.get('name'), email: f.get('email'), password: f.get('password') })
+  if (!p.success) return { error: 'Revisa tus datos: nombre, un correo válido y una contraseña de 8 a 72 caracteres.' }
+  try {
+    await prisma.user.create({ data: { name: p.data.name, email: p.data.email, hashedPassword: await bcrypt.hash(p.data.password, 12) } })
+  } catch (e) {
+    // P2002 = el correo ya existe (unique). Mismo mensaje neutro, sin decir que existe (regla 5).
+    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') return { error: MENSAJE_REGISTRO }
+    throw e
+  }
+  await signIn('credentials', { email: p.data.email, password: p.data.password, redirectTo: '/dashboard' })
+  return {}
 }
 
-export async function loginWithGoogle() {
+export async function entrarConGoogle() {
   await signIn('google', { redirectTo: '/dashboard' })
 }
 
-export async function logout() {
+export async function salir() {
   await signOut({ redirectTo: '/login' })
 }
 ```
 
-### 7. `src/features/auth/components/LoginForm.tsx`
+## 5. Formularios y páginas
+- `src/features/auth/components/LoginForm.tsx` (`'use client'`): `const [estado, accion, pendiente] = useActionState(entrar, {})` de React 19, un `<form action={accion}>` con `email` (`autoComplete="email"`) y `password` (`autoComplete="current-password"`, `maxLength={72}`), `estado.error` con `role="alert"` y el botón deshabilitado mientras `pendiente`. Aparte, `<form action={entrarConGoogle}>` con su botón.
+- `SignupForm.tsx`: lo mismo con `registrar`, el campo `name` y `autoComplete="new-password"`.
+- Ningún enlace a «Olvidé mi contraseña» mientras no exista ese flujo.
+- Las páginas `src/app/(auth)/login/page.tsx` y `signup/page.tsx` del template montan estos formularios. Si ya hay sesión, hacen `redirect('/dashboard')` con `await auth()`.
+- En el servidor la sesión se lee con `await auth()`. Si un componente de cliente necesita al usuario, recíbelo por props; para eso no hace falta `SessionProvider`.
 
-```tsx
-'use client'
-
-import { useState } from 'react'
-import Link from 'next/link'
-import { login, loginWithGoogle } from '@/actions/auth'
-
-export function LoginForm() {
-  const [error, setError] = useState<string | null>(null)
-  const [loading, setLoading] = useState(false)
-
-  async function handleSubmit(formData: FormData) {
-    setLoading(true)
-    setError(null)
-    const result = await login(formData)
-    if (result?.error) {
-      setError(result.error)
-      setLoading(false)
-    }
-  }
-
-  return (
-    <div className="space-y-6">
-      <form action={loginWithGoogle}>
-        <button
-          type="submit"
-          className="flex w-full items-center justify-center gap-3 rounded-md border border-gray-300 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 shadow-sm hover:bg-gray-50"
-        >
-          <svg className="h-5 w-5" viewBox="0 0 24 24">
-            <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.1z" fill="#4285F4" />
-            <path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" fill="#34A853" />
-            <path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" fill="#FBBC05" />
-            <path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" fill="#EA4335" />
-          </svg>
-          Continuar con Google
-        </button>
-      </form>
-
-      <div className="relative">
-        <div className="absolute inset-0 flex items-center">
-          <div className="w-full border-t border-gray-300" />
-        </div>
-        <div className="relative flex justify-center text-sm">
-          <span className="bg-white px-2 text-gray-500">o</span>
-        </div>
-      </div>
-
-      <form action={handleSubmit} className="space-y-4">
-        <div>
-          <label htmlFor="email" className="block text-sm font-medium">Email</label>
-          <input id="email" name="email" type="email" required
-            className="mt-1 block w-full rounded-md border border-gray-300 px-3 py-2 shadow-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500" />
-        </div>
-
-        <div>
-          <label htmlFor="password" className="block text-sm font-medium">Password</label>
-          <input id="password" name="password" type="password" required
-            className="mt-1 block w-full rounded-md border border-gray-300 px-3 py-2 shadow-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500" />
-        </div>
-
-        {error && <p className="text-sm text-red-600">{error}</p>}
-
-        <button type="submit" disabled={loading}
-          className="w-full rounded-md bg-blue-600 px-4 py-2 text-white hover:bg-blue-700 disabled:opacity-50">
-          {loading ? 'Signing in...' : 'Sign In'}
-        </button>
-
-        <p className="text-center text-sm text-gray-600">
-          <Link href="/forgot-password" className="text-blue-600 hover:underline">Forgot password?</Link>
-        </p>
-      </form>
-    </div>
-  )
-}
-```
-
-### 8. `src/features/auth/components/SignupForm.tsx`
-
-```tsx
-'use client'
-
-import { useState } from 'react'
-import { signup, loginWithGoogle } from '@/actions/auth'
-
-export function SignupForm() {
-  const [error, setError] = useState<string | null>(null)
-  const [loading, setLoading] = useState(false)
-
-  async function handleSubmit(formData: FormData) {
-    setLoading(true)
-    setError(null)
-    const result = await signup(formData)
-    if (result?.error) {
-      setError(result.error)
-      setLoading(false)
-    }
-  }
-
-  return (
-    <div className="space-y-6">
-      <form action={loginWithGoogle}>
-        <button type="submit"
-          className="flex w-full items-center justify-center gap-3 rounded-md border border-gray-300 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 shadow-sm hover:bg-gray-50">
-          Registrarse con Google
-        </button>
-      </form>
-
-      <div className="relative">
-        <div className="absolute inset-0 flex items-center">
-          <div className="w-full border-t border-gray-300" />
-        </div>
-        <div className="relative flex justify-center text-sm">
-          <span className="bg-white px-2 text-gray-500">o</span>
-        </div>
-      </div>
-
-      <form action={handleSubmit} className="space-y-4">
-        <div>
-          <label htmlFor="name" className="block text-sm font-medium">Nombre</label>
-          <input id="name" name="name" type="text"
-            className="mt-1 block w-full rounded-md border border-gray-300 px-3 py-2 shadow-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500" />
-        </div>
-
-        <div>
-          <label htmlFor="email" className="block text-sm font-medium">Email</label>
-          <input id="email" name="email" type="email" required
-            className="mt-1 block w-full rounded-md border border-gray-300 px-3 py-2 shadow-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500" />
-        </div>
-
-        <div>
-          <label htmlFor="password" className="block text-sm font-medium">Password</label>
-          <input id="password" name="password" type="password" required minLength={6}
-            className="mt-1 block w-full rounded-md border border-gray-300 px-3 py-2 shadow-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500" />
-        </div>
-
-        {error && <p className="text-sm text-red-600">{error}</p>}
-
-        <button type="submit" disabled={loading}
-          className="w-full rounded-md bg-blue-600 px-4 py-2 text-white hover:bg-blue-700 disabled:opacity-50">
-          {loading ? 'Creating account...' : 'Create Account'}
-        </button>
-      </form>
-    </div>
-  )
-}
-```
-
-### 9. `src/hooks/useAuth.ts`
-
-```typescript
-'use client'
-
-import { useSession } from 'next-auth/react'
-
-export function useAuth() {
-  const { data: session, status } = useSession()
-
-  return {
-    user: session?.user ?? null,
-    loading: status === 'loading',
-    authenticated: status === 'authenticated',
-  }
-}
-```
-
-### 10. `src/app/providers.tsx`
-
-```tsx
-'use client'
-
-import { SessionProvider } from 'next-auth/react'
-
-export function Providers({ children }: { children: React.ReactNode }) {
-  return <SessionProvider>{children}</SessionProvider>
-}
-```
-
-> **Importante:** Envolver `{children}` con `<Providers>` en `src/app/layout.tsx`
-
-### 11. Pages de auth
-
-Crear las paginas en `src/app/(auth)/`:
-- `login/page.tsx` — LoginForm
-- `signup/page.tsx` — SignupForm
-
----
-
-## Flujo de Ejecucion
-
-1. Agregar campo `hashedPassword` al modelo User en Prisma
-2. `npm install bcryptjs && npm install -D @types/bcryptjs`
-3. `npx prisma migrate dev --name add_hashed_password`
-4. Crear TODOS los archivos listados arriba
-5. Agregar `<Providers>` en layout.tsx
-6. Mostrar mensaje de completacion
-
----
-
-## Mensaje Final
-
-```
-Auth implementado con Auth.js v5!
-
-Incluye:
-- Login/Signup con Email/Password (bcrypt)
-- Login/Signup con Google OAuth
-- Hook useAuth() con session
-- Rutas protegidas via middleware (/dashboard, /settings)
-- Server Actions (login, signup, logout, loginWithGoogle)
-
-Configurar credenciales:
-
-1. Generar AUTH_SECRET:
-   npx auth secret
-
-2. Agregar a .env.local:
-   AUTH_SECRET=tu_secret_generado
-   AUTH_URL=http://localhost:3000
-
-3. Para Google OAuth (opcional):
-   a. Google Cloud Console > APIs & Services > Credentials
-   b. Crear OAuth 2.0 Client ID (tipo: Web application)
-   c. Authorized redirect URI: http://localhost:3000/api/auth/callback/google
-   d. Agregar a .env.local:
-      AUTH_GOOGLE_ID=tu_client_id
-      AUTH_GOOGLE_SECRET=tu_client_secret
-
-4. npm run dev
-
-Listo para probar en /login
-```
+## 6. Variables y cierre
+- Pon las variables en `.env.local` y en Coolify, sin valores en el código: `AUTH_SECRET` (genérala con `npx auth secret`) y, con Google, `AUTH_GOOGLE_ID` y `AUTH_GOOGLE_SECRET`. En Google Cloud la URI de redirección es `<dominio>/api/auth/callback/google`, una para local y otra para producción.
+- Prueba en el navegador: registro, logout, login correcto, login con la contraseña mala (mensaje neutro), registro con un correo repetido (mensaje neutro), `/dashboard` sin sesión (redirige a `/login`). Revisa también que la cookie de sesión (`authjs.session-token`, o `__Secure-authjs.session-token` con https) siga siendo pequeña.
+- Al usuario dile en una línea qué quedó listo y qué variable falta, sin rutas internas.
