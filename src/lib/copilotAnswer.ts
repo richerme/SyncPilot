@@ -60,8 +60,12 @@ const KIND_TEXT: Record<AiFailureKind, string> = {
 export function friendlyCopilotError(failures: ProviderFailure[]): string {
   if (!failures.length) return 'No hay ningún proveedor de IA configurado.'
   const parts = failures.map(f => `${f.provider}: ${KIND_TEXT[f.kind]}`)
-  const fix = failures.some(f => f.kind === 'sin_saldo') ? ' Recarga el saldo del proveedor y vuelve a intentar.' : ' Vuelve a intentar en unos segundos.'
-  return `${parts.join('; ')}.${fix}`
+  // Un modelo retirado no vuelve solo: reintentar no sirve (11 dic 2026, gemini-2.5-flash sin proveedores).
+  const fixes = [
+    failures.some(f => f.kind === 'sin_saldo') ? 'Recarga el saldo del proveedor y vuelve a intentar.' : '',
+    failures.some(f => f.kind === 'modelo') ? 'Hay que cambiar el modelo configurado en el servidor.' : '',
+  ].filter(Boolean)
+  return `${parts.join('; ')}. ${fixes.length ? fixes.join(' ') : 'Vuelve a intentar en unos segundos.'}`
 }
 
 /** Prueba los proveedores en orden y devuelve el primero que entrega su primer pedazo sin error. */
