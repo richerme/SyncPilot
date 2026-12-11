@@ -270,13 +270,17 @@ export function geminiSearchStep(ai: GoogleGenAI, language = 'en'): Step<string,
   } }
 }
 
-interface OpenRouterOpts { apiKey: string; model: string; headers?: Record<string, string>; fetchImpl?: typeof fetch }
+interface OpenRouterOpts {
+  apiKey: string; model: string; headers?: Record<string, string>; fetchImpl?: typeof fetch
+  /** Parámetro `reasoning` de OpenRouter (ver OPENROUTER_LOW_REASONING en geminiModels). */
+  reasoning?: { effort: string }
+}
 
 async function openRouterChat(o: OpenRouterOpts, body: Record<string, unknown>): Promise<OpenRouterLike> {
   const res = await (o.fetchImpl ?? fetch)('https://openrouter.ai/api/v1/chat/completions', {
     method: 'POST',
     headers: { Authorization: `Bearer ${o.apiKey}`, 'Content-Type': 'application/json', ...o.headers },
-    body: JSON.stringify({ model: o.model, ...body }),
+    body: JSON.stringify({ model: o.model, ...(o.reasoning ? { reasoning: o.reasoning } : {}), ...body }),
   })
   if (!res.ok) {
     const err = new Error(`HTTP ${res.status}: ${(await res.text().catch(() => '')).slice(0, 200)}`) as Error & { status?: number }

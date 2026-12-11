@@ -92,12 +92,15 @@ export async function openWithFallback(providers: CopilotProvider[]): Promise<Op
 export async function* chatCompletionStream(opts: {
   url: string; apiKey: string; model: string; system: string; user: string
   temperature?: number; maxTokens?: number; headers?: Record<string, string>; fetchImpl?: typeof fetch
+  /** Parámetro `reasoning` de OpenRouter (ver OPENROUTER_LOW_REASONING en geminiModels). */
+  reasoning?: { effort: string }
 }): AsyncGenerator<string> {
   const res = await (opts.fetchImpl ?? fetch)(opts.url, {
     method: 'POST',
     headers: { Authorization: `Bearer ${opts.apiKey}`, 'Content-Type': 'application/json', ...opts.headers },
     body: JSON.stringify({
       model: opts.model, stream: true, temperature: opts.temperature ?? 0.3, max_tokens: opts.maxTokens ?? 500,
+      ...(opts.reasoning ? { reasoning: opts.reasoning } : {}),
       messages: [{ role: 'system', content: opts.system }, { role: 'user', content: opts.user }],
     }),
   })
