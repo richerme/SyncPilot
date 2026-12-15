@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import { auth } from '@/lib/auth'
 import { prisma } from '@/lib/db'
 import { getGenAI } from '@/lib/openrouter'
-import { GEMINI_MODELS, NO_THINKING } from '@/lib/geminiModels'
+import { GEMINI_MODELS, NO_THINKING, openRouterCopilotModel, OPENROUTER_LOW_REASONING } from '@/lib/geminiModels'
 import { relevantDocContext } from '@/lib/docContext'
 import { getMeetingContext, type MeetingContext } from '@/lib/meetingContext'
 import { fullTranscript } from '@/lib/meetingTranscript'
@@ -123,7 +123,8 @@ export async function POST(request: Request, { params }: RouteParams) {
       open: async () => chatCompletionStream({
         url: 'https://openrouter.ai/api/v1/chat/completions',
         apiKey: openRouterKey,
-        model: process.env.OPENROUTER_COPILOT_MODEL ?? 'google/gemini-2.5-flash',
+        model: openRouterCopilotModel(),
+        reasoning: OPENROUTER_LOW_REASONING,
         system: COPILOT_SYSTEM, // sin caché: el know-how va en cada llamada (~10k tokens)
         user: await promptWithDocs(),
         temperature: base.temperature,

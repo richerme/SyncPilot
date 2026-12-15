@@ -13,3 +13,21 @@ export const GEMINI_MODELS = {
 // 256 tokens la transcripción salía VACÍA. Para transcribir y contestar en vivo no
 // hace falta. (En los Flash-Lite no se manda: rechazan thinkingBudget 0 con 400.)
 export const NO_THINKING = { thinkingBudget: 0 }
+
+// Respaldo del Copiloto por OpenRouter (respuestas e investigación): el único lugar del id.
+// 11 dic 2026: google/gemini-2.5-flash seguía en el catálogo pero SIN proveedores
+// (/api/v1/models/google/gemini-2.5-flash/endpoints → []), así que el respaldo fallaba;
+// google/gemini-3.5-flash tenía 6 (el mismo reemplazo que adoptó Business OS).
+// OPENROUTER_COPILOT_MODEL lo cambia sin tocar código. Si el modelo falla, la ruta devuelve
+// el error (nunca se cambia a otro modelo en silencio).
+export const OPENROUTER_COPILOT_DEFAULT_MODEL = 'google/gemini-3.5-flash'
+
+export function openRouterCopilotModel(): string {
+  return process.env.OPENROUTER_COPILOT_MODEL?.trim() || OPENROUTER_COPILOT_DEFAULT_MODEL
+}
+
+// Lo mismo que NO_THINKING, pero por OpenRouter: sin esto 3.5 Flash piensa a su gusto y se come
+// los 200-700 max_tokens del respaldo (respuesta vacía). Se pide 'minimal' y no 'none' porque
+// OpenRouter rechaza 'none' en modelos con razonamiento obligatorio; en Gemini 3 'minimal' va
+// directo a thinkingLevel. Los modelos sin razonamiento lo ignoran.
+export const OPENROUTER_LOW_REASONING = { effort: 'minimal' } as const

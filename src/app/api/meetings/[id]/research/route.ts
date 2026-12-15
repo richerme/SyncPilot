@@ -8,6 +8,7 @@ import { meaningfulTitle } from '@/lib/meetingIdentity'
 import { SAP_TERMS } from '@/features/live/copilot/profile'
 import { SAP_ABAP_KNOWHOW } from '@/features/live/copilot/knowhow'
 import { CopilotUnavailableError } from '@/lib/copilotAnswer'
+import { openRouterCopilotModel, OPENROUTER_LOW_REASONING } from '@/lib/geminiModels'
 import {
   runResearch, runContextSummary, runQuerySearch, blockedTermsFrom, NothingToSearchError,
   geminiRewriteStep, geminiSearchStep, geminiContextStep, openRouterRewriteStep, openRouterSearchStep, openRouterContextStep,
@@ -46,7 +47,8 @@ function providers() {
   const key = process.env.OPENROUTER_API_KEY
   const or = key ? {
     apiKey: key,
-    model: process.env.OPENROUTER_COPILOT_MODEL ?? 'google/gemini-2.5-flash',
+    model: openRouterCopilotModel(),
+    reasoning: OPENROUTER_LOW_REASONING,
     headers: { 'HTTP-Referer': process.env.NEXT_PUBLIC_SITE_URL ?? 'http://localhost:3000', 'X-Title': 'SyncPilot' },
   } : null
   return {

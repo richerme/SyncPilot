@@ -60,8 +60,12 @@ const KIND_TEXT: Record<AiFailureKind, string> = {
 export function friendlyCopilotError(failures: ProviderFailure[]): string {
   if (!failures.length) return 'No hay ningún proveedor de IA configurado.'
   const parts = failures.map(f => `${f.provider}: ${KIND_TEXT[f.kind]}`)
-  const fix = failures.some(f => f.kind === 'sin_saldo') ? ' Recarga el saldo del proveedor y vuelve a intentar.' : ' Vuelve a intentar en unos segundos.'
-  return `${parts.join('; ')}.${fix}`
+  // Un modelo retirado no vuelve solo: reintentar no sirve (11 dic 2026, gemini-2.5-flash sin proveedores).
+  const fixes = [
+    failures.some(f => f.kind === 'sin_saldo') ? 'Recarga el saldo del proveedor y vuelve a intentar.' : '',
+    failures.some(f => f.kind === 'modelo') ? 'Hay que cambiar el modelo configurado en el servidor.' : '',
+  ].filter(Boolean)
+  return `${parts.join('; ')}. ${fixes.length ? fixes.join(' ') : 'Vuelve a intentar en unos segundos.'}`
 }
 
 /** Prueba los proveedores en orden y devuelve el primero que entrega su primer pedazo sin error. */
@@ -92,12 +96,15 @@ export async function openWithFallback(providers: CopilotProvider[]): Promise<Op
 export async function* chatCompletionStream(opts: {
   url: string; apiKey: string; model: string; system: string; user: string
   temperature?: number; maxTokens?: number; headers?: Record<string, string>; fetchImpl?: typeof fetch
+  /** Parámetro `reasoning` de OpenRouter (ver OPENROUTER_LOW_REASONING en geminiModels). */
+  reasoning?: { effort: string }
 }): AsyncGenerator<string> {
   const res = await (opts.fetchImpl ?? fetch)(opts.url, {
     method: 'POST',
     headers: { Authorization: `Bearer ${opts.apiKey}`, 'Content-Type': 'application/json', ...opts.headers },
     body: JSON.stringify({
       model: opts.model, stream: true, temperature: opts.temperature ?? 0.3, max_tokens: opts.maxTokens ?? 500,
+      ...(opts.reasoning ? { reasoning: opts.reasoning } : {}),
       messages: [{ role: 'system', content: opts.system }, { role: 'user', content: opts.user }],
     }),
   })

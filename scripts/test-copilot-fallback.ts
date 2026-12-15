@@ -5,6 +5,7 @@
 //          Gemini → OpenRouter con las llaves de .env.local. Nunca imprime las llaves.
 import { GoogleGenAI } from '@google/genai'
 import { classifyAiError, openWithFallback, chatCompletionStream, CopilotUnavailableError, friendlyCopilotError, type CopilotProvider } from '../src/lib/copilotAnswer'
+import { openRouterCopilotModel, OPENROUTER_COPILOT_DEFAULT_MODEL, OPENROUTER_LOW_REASONING } from '../src/lib/geminiModels'
 
 let failures = 0
 const check = (ok: boolean, label: string) => { console.log(`${ok ? '✓' : '✗'} ${label}`); if (!ok) failures++ }
@@ -48,6 +49,14 @@ async function sinRed() {
   try { await openWithFallback([{ name: 'Gemini', open: fails(http(402, 'x')) }, { name: 'OpenRouter', open: fails(http(401, 'x')) }]) } catch (e) { d = e }
   check(d instanceof CopilotUnavailableError && /Gemini: la cuenta de IA se quedó sin saldo; OpenRouter: la llave/.test((d as Error).message), 'los dos fallan → dice qué pasó con cada uno')
   check(friendlyCopilotError([]) === 'No hay ningún proveedor de IA configurado.', 'sin proveedores → mensaje claro')
+  // El caso del 11 dic: OpenRouter responde 404 «No endpoints found» (modelo sin proveedores).
+  const sinProveedores = http(404, 'HTTP 404: {"error":{"message":"No endpoints found for google/gemini-2.5-flash.","code":404}}')
+  check(classifyAiError(sinProveedores) === 'modelo', 'modelo sin proveedores en OpenRouter = modelo')
+  let e2: unknown = null
+  try { await openWithFallback([{ name: 'Gemini', open: fails(http(402, 'x')) }, { name: 'OpenRouter', open: fails(sinProveedores) }]) } catch (e) { e2 = e }
+  check(e2 instanceof CopilotUnavailableError && /OpenRouter: el modelo de IA no está disponible/.test((e2 as Error).message) && /cambiar el modelo/.test((e2 as Error).message) && !/en unos segundos/.test((e2 as Error).message),
+    'modelo sin proveedores → error claro, sin cambiar de modelo en silencio y sin «vuelve a intentar»')
+  check(OPENROUTER_COPILOT_DEFAULT_MODEL === 'google/gemini-3.5-flash', 'el respaldo por omisión es google/gemini-3.5-flash')
 
   // 7) Parser del stream de OpenRouter (SSE) con un fetch simulado.
   const sse = 'data: {"choices":[{"delta":{"content":"Hel"}}]}\n\n: comentario\ndata: {"choices":[{"delta":{"content":"lo"}}]}\n\ndata: [DONE]\n\n'
@@ -55,6 +64,10 @@ async function sinRed() {
   let out = ''
   for await (const t of chatCompletionStream({ url: 'x', apiKey: 'k', model: 'm', system: 's', user: 'u', fetchImpl: fakeFetch })) out += t
   check(out === 'Hello', 'el parser SSE junta los pedazos')
+  let sent: { model?: string; reasoning?: { effort?: string } } = {}
+  const spyFetch = (async (_u: unknown, init?: RequestInit) => { sent = JSON.parse(String(init?.body)); return new Response(sse, { status: 200 }) }) as typeof fetch
+  for await (const _ of chatCompletionStream({ url: 'x', apiKey: 'k', model: openRouterCopilotModel(), reasoning: OPENROUTER_LOW_REASONING, system: 's', user: 'u', fetchImpl: spyFetch })) { /* nada */ }
+  check(sent.model === openRouterCopilotModel() && sent.reasoning?.effort === 'minimal', 'el respaldo manda el modelo y reasoning minimal (que no se coma los max_tokens)')
   const fake402 = (async () => new Response('{"error":{"message":"Insufficient credits"}}', { status: 402 })) as typeof fetch
   let e402: unknown = null
   try { for await (const _ of chatCompletionStream({ url: 'x', apiKey: 'k', model: 'm', system: 's', user: 'u', fetchImpl: fake402 })) { /* nada */ } } catch (e) { e402 = e }
@@ -76,7 +89,7 @@ async function real() {
   }
   const openRouter: CopilotProvider = {
     name: 'OpenRouter',
-    open: async () => chatCompletionStream({ url: 'https://openrouter.ai/api/v1/chat/completions', apiKey: orKey, model: process.env.OPENROUTER_COPILOT_MODEL ?? 'google/gemini-2.5-flash', system, user, maxTokens: 200 }),
+    open: async () => chatCompletionStream({ url: 'https://openrouter.ai/api/v1/chat/completions', apiKey: orKey, model: openRouterCopilotModel(), reasoning: OPENROUTER_LOW_REASONING, system, user, maxTokens: 200 }),
   }
   // Antes: solo Gemini.
   try {
