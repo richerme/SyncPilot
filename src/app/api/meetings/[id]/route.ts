@@ -3,17 +3,9 @@ import { auth } from '@/lib/auth'
 import { prisma } from '@/lib/db'
 import { z } from 'zod'
 import { releaseMeetingContext } from '@/lib/meetingContext'
+import { LineSchema, saveLine } from '@/lib/liveTranscript'
 
 type RouteParams = { params: Promise<{ id: string }> }
-
-const TranscriptSchema = z.object({
-  start_ms: z.number(),
-  end_ms:   z.number(),
-  text:     z.string().min(1),
-  language: z.string().default('es'),
-  // 'me' = Rick (micrófono), 'meeting' = los demás; el Copiloto lee la reunión completa con esto.
-  speaker:  z.enum(['me', 'meeting']).optional(),
-})
 
 const PatchSchema = z.object({
   word_count: z.number().optional(),
@@ -32,19 +24,11 @@ export async function POST(request: Request, { params }: RouteParams) {
   if (!meeting) return NextResponse.json({ error: 'No encontrado' }, { status: 404 })
 
   const body = await request.json().catch(() => ({}))
-  const parsed = TranscriptSchema.safeParse(body)
+  // PRP-006: la línea llega con el id del navegador y su idioma real; repetirla no la duplica.
+  const parsed = LineSchema.safeParse(body)
   if (!parsed.success) return NextResponse.json({ error: 'Datos inválidos' }, { status: 400 })
 
-  await prisma.transcript.create({
-    data: {
-      meetingId,
-      startMs:  parsed.data.start_ms,
-      endMs:    parsed.data.end_ms,
-      text:     parsed.data.text,
-      language: parsed.data.language,
-      speaker:  parsed.data.speaker ?? null,
-    },
-  })
+  await saveLine(prisma, meetingId, parsed.data)
 
   return NextResponse.json({ success: true })
 }
