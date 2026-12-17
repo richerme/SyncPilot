@@ -14,14 +14,22 @@ export interface LivePreview {
   tentative: string
 }
 
+/** Idiomas de un pedazo cerrado (PRP-006): el de la frase y el de su traducción, como los marcó Soniox. */
+export interface CommitMeta {
+  /** Idioma de la frase (mayoría de sus tokens con el desempate de phraseLanguage); null si no se supo. */
+  lang: string | null
+  /** Idioma en que llegó la traducción (el de sus tokens): en un cambio de idioma, la conexión vieja aún entrega el anterior. */
+  translationLang: string | null
+}
+
 export interface EngineCallbacks {
   preview(p: LivePreview): void
   /** Traducción del turno en curso (solo stream; en chunked la hace useLiveTranslation). */
   translationPreview?(p: LivePreview): void
-  /** Pedazo cerrado: va al historial y se guarda. `translation` solo en stream. */
-  commit(text: string, translation?: string): void
-  /** Traducción que llegó después de cerrar el pedazo: se agrega al último (solo stream). */
-  amendTranslation?(text: string): void
+  /** Pedazo cerrado: va al historial y se guarda. `translation` y `meta` solo en stream. */
+  commit(text: string, translation?: string, meta?: CommitMeta): void
+  /** Traducción que llegó después de cerrar el pedazo: se agrega al último (solo stream), con el idioma de sus tokens. */
+  amendTranslation?(text: string, lang?: string | null): void
   /** Pedazo cerrado en otro idioma que Soniox no tradujo: pedir la traducción de respaldo (Gemini) para el último (solo stream). */
   translateFallback?(text: string): void
   /** Terminó de hablar quien tenía la palabra. */
