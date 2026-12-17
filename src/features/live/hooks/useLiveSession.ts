@@ -3,19 +3,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { COPILOT_NAME, NAME_PATTERN } from '../copilot/profile'
 import { startChunkedEngine } from '../engines/chunkedEngine'
-import { startStreamEngine } from '../engines/streamEngine'
-import type { EngineCallbacks, EngineKind, EngineStatus, LivePreview, MeetingEngine } from '../engines/types'
+import { phraseLanguage, startStreamEngine } from '../engines/streamEngine'
+import type { CommitMeta, EngineCallbacks, EngineKind, EngineStatus, LivePreview, MeetingEngine } from '../engines/types'
 import {
   streamAnswer, researchAnswer, researchContext, researchQuery, copilotErrorText, CopilotError,
   type CopilotAnswer, type CopilotTrigger, type CopilotLang,
 } from '../copilot/streamAnswer'
-import { after } from '../utils/ticker'
+import { after, every } from '../utils/ticker'
 import { startPerfMonitor } from '../diag/perfMonitor'
 import { translate } from './useLiveTranslation'
-
-/** Texto de la fila mientras llega la traducción de respaldo (no se repite el original en la columna de traducción). */
-export const TRANSLATING_PLACEHOLDER = 'Traduciendo…'
+import { StreamTranslations, shownTranslation, type Tr } from '../persist/translations'
+import { LivePersist, type BatchItem, type LineData } from '../persist/livePersist'
 import { recordingBacklogBytes, setLiveActive } from '@/features/recording/store/recordingStore'
+
+export { TRANSLATING_PLACEHOLDER } from '../persist/translations'
 
 export type { CopilotAnswer, CopilotLang }
 
@@ -57,6 +58,13 @@ const UI_FLUSH_MS           = 100
 const NAME_FALLBACK_MS      = 8000
 const NAME_COOLDOWN_MS      = 15000
 const EMPTY_PREVIEW: LivePreview = { text: '', tentative: '' }
+// PRP-006: las traducciones se guardan en lotes cada ~5 s; después de terminar se siguen mandando 30 s las que
+// lleguen tarde (la de tu última frase, por ejemplo).
+const PERSIST_EVERY_MS      = 5000
+const PERSIST_GRACE_MS      = 30_000
+
+/** 'en-US' → 'en': el idioma de tu voz con el mismo código que usa Soniox. */
+const baseLang = (code: string) => code.split('-')[0].toLowerCase()
 
 export function useLiveSession() {
   const [status,         setStatus]         = useState<LiveStatus>('idle')
@@ -72,12 +80,15 @@ export function useLiveSession() {
   const [meetingTentative, setMeetingTentative] = useState('')  // lo que aún puede cambiar o tramos en camino
   const [engineKind,     setEngineKind]     = useState<EngineKind | null>(null)
   const [engineStatus,   setEngineStatus]   = useState<EngineStatus>('ok') // reconectando / sin audio: aviso en pantalla
-  // Traducción que llega junto con la transcripción (motor stream); en chunked la hace useLiveTranslation.
-  const [segmentTranslations, setSegmentTranslations] = useState<Record<string, string>>({})
-  // Traducción de respaldo (decisión 1a, 25 nov): filas esperando a Gemini y filas que ya tradujo Gemini
-  // (si después llega la de Soniox, no se suma encima).
-  const fallbackPendingRef = useRef(new Set<string>())
-  const fallbackDoneRef    = useRef(new Set<string>())
+  // Traducción que llega junto con la transcripción (motor stream), con su idioma; en chunked la hace useLiveTranslation.
+  // La de Soniox, sus correcciones tardías y el respaldo con Gemini (decisión 1a, 25 nov) viven en StreamTranslations.
+  const [segmentTranslations, setSegmentTranslations] = useState<Record<string, Tr>>({})
+  const streamTrRef        = useRef(new StreamTranslations())
+  // PRP-006: lo que traduce useLiveTranslation (tu voz) llega de la página; se guarda lo que la pantalla muestra.
+  const localTrRef         = useRef<Record<string, Tr>>({})
+  const persistRef         = useRef<LivePersist | null>(null)
+  const persistStopRef     = useRef<(() => void) | null>(null)
+  const voiceLangRef       = useRef('en-US')
   const [liveTranslation, setLiveTranslation] = useState<LivePreview | null>(null)
   const [meetingContext, setMeetingContext] = useState<MeetingContextInfo | null>(null)
   const [nameHeard,      setNameHeard]      = useState(false)   // te nombraron; esperando la pregunta
@@ -146,8 +157,17 @@ export function useLiveSession() {
       perfStopRef.current?.()
       nameTimerRef.current?.()
       if (uiTimerRef.current) clearTimeout(uiTimerRef.current)
+      void persistRef.current?.flush(true)
+      persistStopRef.current?.()
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // Recarga o cierre de la pestaña a media reunión: lo que falta por guardar sale con keepalive (PRP-006).
+  useEffect(() => {
+    const onHide = () => { void persistRef.current?.flush(true) }
+    window.addEventListener('pagehide', onHide)
+    return () => window.removeEventListener('pagehide', onHide)
   }, [])
 
   function stopAllStreams() {
@@ -157,28 +177,63 @@ export function useLiveSession() {
     displayStreamRef.current = null
   }
 
-  async function saveSegment(seg: TranscriptSegment) {
-    if (!meetingIdRef.current) return
-    unsavedRef.current.set(seg.id, seg)
-    const now = Date.now() - sessionStartRef.current
-    const res = await fetch(`/api/meetings/${meetingIdRef.current}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ start_ms: Math.max(0, now - 2000), end_ms: now, text: seg.text, language: 'es', speaker: seg.speaker ?? 'meeting' }),
-    }).catch(() => null)
-    if (res?.ok) unsavedRef.current.delete(seg.id)
+  // ─────────────────────────────────────────────────────────
+  // Guardado (PRP-006, fase 2): cada línea con su id, su idioma real y su traducción final
+  // ─────────────────────────────────────────────────────────
+  function makePersist(meetingId: string): LivePersist {
+    return new LivePersist({
+      async line(line: LineData) {
+        const res = await fetch(`/api/meetings/${meetingId}`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(line),
+        }).catch(() => null)
+        return !!res?.ok
+      },
+      async batch(items: BatchItem[], keepalive: boolean) {
+        const res = await fetch(`/api/meetings/${meetingId}/translations`, {
+          method: 'PATCH', headers: { 'Content-Type': 'application/json' }, keepalive, body: JSON.stringify({ items }),
+        }).catch(() => null)
+        if (!res?.ok) return null
+        const data = await res.json().catch(() => null) as { saved?: string[] } | null
+        return data?.saved ?? null
+      },
+    }, id => { unsavedRef.current.delete(id) })
   }
 
-  function addSegment(text: string, speaker: 'me' | 'meeting', translation?: string) {
+  /** Lo que la columna de traducción muestra de esas líneas (la misma regla que la pantalla) pasa al guardado. */
+  function syncShown(ids?: string[]) {
+    const p = persistRef.current
+    if (!p) return
+    for (const id of ids ?? transcriptRef.current.map(seg => seg.id)) {
+      p.setShown(id, shownTranslation(streamTrRef.current.map[id], localTrRef.current[id]))
+    }
+  }
+
+  function setStreamTranslations() {
+    setSegmentTranslations(streamTrRef.current.map)
+  }
+
+  function addSegment(text: string, speaker: 'me' | 'meeting', translation?: string, meta?: CommitMeta) {
     const startMs = Date.now() - sessionStartRef.current
     const seg: TranscriptSegment = { id: crypto.randomUUID(), text, start_ms: startMs, end_ms: startMs + 500, speaker }
-    if (translation) setSegmentTranslations(prev => ({ ...prev, [seg.id]: translation }))
+    // Idioma real: tu voz, el que eligió el reconocimiento; la reunión, el que marcó Soniox (o, por tramos, las palabras).
+    const language = speaker === 'me' ? baseLang(voiceLangRef.current) : meta?.lang || phraseLanguage({}, text) || 'und'
+    if (streamTrRef.current.commit(seg.id, translation, meta?.translationLang ?? translateToRef.current)) setStreamTranslations()
     transcriptRef.current = [...transcriptRef.current, seg]
     setTranscript(transcriptRef.current)
     wordCountRef.current += text.split(/\s+/).length
     setWordCount(wordCountRef.current)
-    void saveSegment(seg)
+    unsavedRef.current.set(seg.id, seg)
+    // Mismos tiempos que antes: la línea se cierra unos segundos después de dicha.
+    persistRef.current?.addLine({ id: seg.id, text, start_ms: Math.max(0, startMs - 2000), end_ms: startMs, speaker, language })
+    syncShown([seg.id])
   }
+
+  /** Traducciones de useLiveTranslation (tu voz; todo con el motor por tramos), con su idioma, desde la página. */
+  const setLocalTranslations = useCallback((map: Record<string, Tr>) => {
+    localTrRef.current = map
+    syncShown()
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   // ─────────────────────────────────────────────────────────
   // Copiloto: solo contesta cuando hay que contestar (botón, tu nombre o tu pregunta escrita)
@@ -281,36 +336,33 @@ export function useLiveSession() {
       queuePreview({ interim: p.text, tentative: p.tentative })
     },
     translationPreview(p) { queuePreview({ translation: p.text || p.tentative ? p : null }) },
-    commit(text, translation) {
+    commit(text, translation, meta) {
       turnTextRef.current = `${turnTextRef.current} ${text}`.trim()
       // Lo que sigue en este mismo mensaje (vista previa sin el texto cerrado) se pinta junto con el fragmento.
       uiSyncRef.current = true
       queueMicrotask(() => { uiSyncRef.current = false })
-      addSegment(text, 'meeting', translation)
+      addSegment(text, 'meeting', translation, meta)
     },
-    amendTranslation(text) {
+    amendTranslation(text, lang) {
       const last = [...transcriptRef.current].reverse().find(seg => seg.speaker === 'meeting')
-      if (!last || fallbackDoneRef.current.has(last.id)) return // ya la tradujo el respaldo
-      // Soniox llegó antes que Gemini: su traducción reemplaza el «Traduciendo…».
-      const replace = fallbackPendingRef.current.delete(last.id)
-      setSegmentTranslations(prev => ({ ...prev, [last.id]: `${replace ? '' : prev[last.id] ?? ''}${text}`.trim() }))
+      if (!last) return
+      // Soniox llegó antes que Gemini: su traducción reemplaza el «Traduciendo…»; si el respaldo ya tradujo, no se suma.
+      if (!streamTrRef.current.amend(last.id, text, lang ?? translateToRef.current)) return
+      setStreamTranslations()
+      syncShown([last.id])
     },
     translateFallback(text) {
       const lang = translateToRef.current
       const last = [...transcriptRef.current].reverse().find(seg => seg.speaker === 'meeting')
       if (!lang || !last) return
       const id = last.id
-      fallbackPendingRef.current.add(id)
-      setSegmentTranslations(prev => ({ ...prev, [id]: TRANSLATING_PLACEHOLDER }))
+      streamTrRef.current.fallbackStart(id)
+      setStreamTranslations()
+      syncShown([id])
       void translate(text, lang).then(tr => {
-        if (!fallbackPendingRef.current.delete(id)) return // Soniox tradujo primero
-        if (tr) fallbackDoneRef.current.add(id)
-        setSegmentTranslations(prev => {
-          const next = { ...prev }
-          if (tr) next[id] = tr
-          else delete next[id] // sin respaldo: la fila queda sin traducción, no con el original
-          return next
-        })
+        if (!streamTrRef.current.fallbackResult(id, tr, lang)) return // Soniox tradujo primero
+        setStreamTranslations()
+        syncShown([id])
       })
     },
     turnEnd() {
@@ -387,6 +439,7 @@ export function useLiveSession() {
   // SpeechRecognition: voz del usuario (azul, instantáneo)
   // ─────────────────────────────────────────────────────────
   function launchSpeechRecognition(lang: string) {
+    voiceLangRef.current = lang
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const Cls = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
     if (!Cls) { addLog('SpeechRecognition: no soportado'); return }
@@ -443,9 +496,9 @@ export function useLiveSession() {
     setAudioTracksOk(false)
     setMeetingInterim('')
     setMeetingTentative('')
-    setSegmentTranslations({})
-    fallbackPendingRef.current.clear()
-    fallbackDoneRef.current.clear()
+    streamTrRef.current.clear()
+    setStreamTranslations()
+    localTrRef.current = {}
     setLiveTranslation(null)
     setMeetingContext(null)
     setNameHeard(false)
@@ -467,6 +520,12 @@ export function useLiveSession() {
 
       meetingIdRef.current = data.meeting_id
       setMeetingId(data.meeting_id)
+      // Guardado de esta reunión: lotes cada ~5 s con el reloj del Worker (con la pestaña tapada también).
+      void persistRef.current?.flush()
+      persistStopRef.current?.()
+      const persist = makePersist(data.meeting_id)
+      persistRef.current = persist
+      persistStopRef.current = every(PERSIST_EVERY_MS, () => { void persist.flush() })
       // Documentos completos + de qué trata la reunión, sin detener el inicio.
       contextTermsRef.current = loadMeetingContext(data.meeting_id)
       sessionStartRef.current  = Date.now()
@@ -526,6 +585,20 @@ export function useLiveSession() {
     if (timerRef.current) clearInterval(timerRef.current)
     perfStopRef.current?.()
     perfStopRef.current = null
+
+    // El último lote de traducciones (y cualquier línea que no se confirmó) sale antes del cierre de la reunión.
+    const persist = persistRef.current
+    if (persist) {
+      const left = await persist.drain(3, 700)
+      if (left) addLog(`Guardado: ${left} líneas o traducciones aún sin confirmar; se reintentan 30 s más`)
+      const stop = persistStopRef.current
+      after(PERSIST_GRACE_MS, () => {
+        if (persistRef.current !== persist) return
+        void persist.flush()
+        stop?.()
+        if (persistStopRef.current === stop) persistStopRef.current = null
+      })
+    }
 
     if (meetingIdRef.current) {
       await fetch(`/api/meetings/${meetingIdRef.current}`, {
@@ -651,7 +724,8 @@ export function useLiveSession() {
     clearPreview()
     setStatus('idle'); setMeetingId(null); setTranscript([]); setAnswers([])
     setWordCount(0); setDuration(0); setError(null); setInterimText(''); setMeetingInterim('')
-    setMeetingTentative(''); setSegmentTranslations({}); setLiveTranslation(null); setEngineKind(null); setMeetingContext(null)
+    setMeetingTentative(''); streamTrRef.current.clear(); setStreamTranslations(); localTrRef.current = {}
+    setLiveTranslation(null); setEngineKind(null); setMeetingContext(null)
     setAudioTracksOk(false); setNameHeard(false)
     transcriptRef.current    = []
     wordCountRef.current     = 0
@@ -664,6 +738,6 @@ export function useLiveSession() {
     error, isListening, interimText, meetingInterim, meetingTentative, audioTracksOk, debugLogs,
     engineKind, engineStatus, segmentTranslations, liveTranslation, meetingContext, copilotLang, contextBusy,
     startSession, endSession, askCopilot, researchCopilot, clearAnswers, resetSession,
-    investigateContext, setTranslationLang, setVoiceLang, setCopilotLang,
+    investigateContext, setTranslationLang, setVoiceLang, setCopilotLang, setLocalTranslations,
   }
 }
