@@ -83,7 +83,8 @@ export function useLiveTranslation({ enabled, lang, transcript, meetingInterim }
     for (const seg of pending) {
       const cached = cacheRef.current.get(seg.text)
       if (cached || seg.text.trim().split(/\s+/).length < 2) {
-        setTranslations(prev => ({ ...prev, [seg.id]: { text: cached ?? seg.text, lang: langRef.current } }))
+        // Una frase de una o dos palabras se muestra tal cual: está en el idioma de la línea (lang null), no en el destino.
+        setTranslations(prev => ({ ...prev, [seg.id]: { text: cached ?? seg.text, lang: cached ? langRef.current : null } }))
         continue
       }
       const requestLang = langRef.current

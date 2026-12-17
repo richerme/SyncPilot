@@ -22,6 +22,14 @@ export function shownTranslation(stream: Tr | undefined, local: Tr | undefined):
 }
 
 /**
+ * Idioma con que se guarda una traducción. Si la columna muestra el texto original (frases cortas de una o dos
+ * palabras, que useLiveTranslation no manda a traducir), está en el idioma de la línea, no en el de destino.
+ */
+export function translationLang(tr: Tr, lineText: string, lineLang: string | null): string | null {
+  return tr.lang ?? (tr.text === lineText ? lineLang : null)
+}
+
+/**
  * Traducciones que entrega el motor en streaming, por línea: la de Soniox al cerrar el pedazo, las que llegan tarde
  * (amend) y la de respaldo con Gemini, que no se pisa con la de Soniox si una llega después de la otra
  * (decisión 1a, 25 nov). Cada cambio deja un objeto `map` nuevo, para el estado de React.

@@ -5,7 +5,7 @@
 // - Un lote también lleva las líneas que el servidor aún no confirma (su guardado falló o seguía en camino): el
 //   servidor las crea sin duplicar, así una línea nunca se pierde y su traducción siempre tiene dónde quedar.
 // Lógica pura: la red entra por PersistNet (en scripts/test-live-persist.ts se simula con fallas y demoras).
-import type { Tr } from './translations'
+import { translationLang, type Tr } from './translations'
 
 export interface LineData {
   id: string
@@ -34,7 +34,7 @@ const MAX_BATCH = 200            // el servidor acepta hasta 300 por lote
 const MAX_KEEPALIVE_BYTES = 56_000 // el navegador corta los keepalive arriba de 64 KB en total
 const MAX_TRIES = 6              // un id que el servidor nunca acepta deja de reintentarse
 
-const keyOf = (tr: Tr | null) => (tr ? `${tr.lang ?? ''}\u0000${tr.text}` : '')
+const keyOf = (text: string | null, lang: string | null) => (text === null ? '' : `${lang ?? ''}\u0000${text}`)
 
 export class LivePersist {
   private lines = new Map<string, LineData>()
@@ -69,10 +69,11 @@ export class LivePersist {
     for (const [id, line] of this.lines) {
       if ((this.tries.get(id) ?? 0) >= MAX_TRIES) continue
       const tr = this.shown.get(id) ?? null
+      const text = tr?.text ?? null, lang = tr ? translationLang(tr, line.text, line.language) : null
       const unconfirmed = !this.confirmed.has(id)
-      if (!unconfirmed && keyOf(tr) === (this.saved.get(id) ?? '')) continue
+      if (!unconfirmed && keyOf(text, lang) === (this.saved.get(id) ?? '')) continue
       const { id: _id, ...rest } = line
-      items.push({ id, translation: tr?.text ?? null, translation_lang: tr ? tr.lang : null, ...(unconfirmed ? { line: rest } : {}) })
+      items.push({ id, translation: text, translation_lang: lang, ...(unconfirmed ? { line: rest } : {}) })
     }
     return items
   }
@@ -87,7 +88,7 @@ export class LivePersist {
       if (!ok.has(it.id)) { this.tries.set(it.id, (this.tries.get(it.id) ?? 0) + 1); continue }
       this.confirm(it.id)
       this.tries.delete(it.id)
-      this.saved.set(it.id, keyOf(it.translation === null ? null : { text: it.translation, lang: it.translation_lang }))
+      this.saved.set(it.id, keyOf(it.translation, it.translation_lang))
     }
   }
 
