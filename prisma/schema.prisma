@@ -87,12 +87,13 @@ model Recording {
   createdAt     DateTime        @default(now())
   updatedAt     DateTime        @updatedAt
 
-  user         User              @relation(fields: [userId], references: [id], onDelete: Cascade)
-  transcripts  Transcript[]
-  chapters     Chapter[]
-  aiSummaries  AiSummary[]
-  actionItems  ActionItem[]
-  comments     Comment[]
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transcripts Transcript[]
+  chapters    Chapter[]
+  aiSummaries AiSummary[]
+  actionItems ActionItem[]
+  comments    Comment[]
+  meetings    Meeting[] // PRP-006: reuniones de IA en Vivo unidas por horario
 }
 
 model Meeting {
@@ -107,22 +108,33 @@ model Meeting {
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
 
+  // PRP-006: grabación que corría a la misma hora y en qué ms del video empezó la reunión
+  // (negativo si la reunión empezó antes de grabar)
+  recordingId       String?
+  recordingOffsetMs Int?
+
   user        User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  recording   Recording?          @relation(fields: [recordingId], references: [id], onDelete: SetNull)
   transcripts Transcript[]
   suggestions MeetingSuggestion[]
+
+  @@index([recordingId])
 }
 
 model Transcript {
-  id          String   @id @default(cuid())
-  recordingId String?
-  meetingId   String?
-  startMs     Int
-  endMs       Int
-  speaker     String?
-  text        String
-  confidence  Float?
-  language    String   @default("es")
-  createdAt   DateTime @default(now())
+  id              String   @id @default(cuid())
+  recordingId     String?
+  meetingId       String?
+  startMs         Int
+  endMs           Int
+  speaker         String?
+  text            String
+  confidence      Float?
+  language        String   @default("es")
+  // PRP-006: traducción final de la línea en IA en Vivo y su idioma
+  translation     String?
+  translationLang String?
+  createdAt       DateTime @default(now())
 
   recording Recording? @relation(fields: [recordingId], references: [id], onDelete: Cascade)
   meeting   Meeting?   @relation(fields: [meetingId], references: [id], onDelete: Cascade)
@@ -156,15 +168,15 @@ model AiSummary {
 }
 
 model ActionItem {
-  id           String   @id @default(cuid())
-  recordingId  String?
-  meetingId    String?
-  text         String
-  assignee     String?
-  dueDateText  String?
-  isCompleted  Boolean  @default(false)
-  startMs      Int?
-  createdAt    DateTime @default(now())
+  id          String   @id @default(cuid())
+  recordingId String?
+  meetingId   String?
+  text        String
+  assignee    String?
+  dueDateText String?
+  isCompleted Boolean  @default(false)
+  startMs     Int?
+  createdAt   DateTime @default(now())
 
   recording Recording? @relation(fields: [recordingId], references: [id], onDelete: Cascade)
 }
