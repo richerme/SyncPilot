@@ -1,6 +1,6 @@
 # PRP-006: Lo de IA en Vivo queda en la grabación de esa reunión (Transcript, Capítulos, Resumen IA y Traducciones)
 
-> **Estado**: APROBADO (16 dic 2026, 8:45: «1a, 2a, 3a, 4a, 5a» en `x16-tu-syncpilot-prp006`). Construcción por fases desde el jue 17 a las 12:23 (`j17-claude-syncpilot-prp006`). **EN CURSO:** fase 1 en el PR #9 y fase 2 en el PR #10 (17 dic), los dos por aprobar.
+> **Estado**: APROBADO (16 dic 2026, 8:45: «1a, 2a, 3a, 4a, 5a» en `x16-tu-syncpilot-prp006`). Construcción por fases desde el jue 17 a las 12:23 (`j17-claude-syncpilot-prp006`). **EN CURSO:** fases 1 y 2 EN PRODUCCIÓN (18 dic: PR #9 `37a0e69` y PR #10 `355b9c4`, con su palomita, respaldo de la base antes y el mismo conteo de filas después); fase 3 en el PR #11, por aprobar.
 > **Fecha**: 2026-12-16
 > **Proyecto**: SyncPilot (repo `richerme/syncpilot`) / Grabaciones + IA en Vivo (continúa [PRP-003](prp-003-ia-en-vivo-fluida.md) y [PRP-005](prp-005-investigar-libre-e-idiomas-en-vivo.md))
 > **Pedido del usuario** (16 dic 2026): «guardar la transcripción y las traducciones de IA en Vivo en la grabación de esa reunión (pestañas Transcript, Capítulos, Resumen IA y una nueva Traducciones), y desactivar Procesar con IA en Mis Grabaciones cuando la grabación ya tiene sus datos de IA»
@@ -171,11 +171,11 @@ Sin llaves nuevas: `GEMINI_API_KEY` y `OPENROUTER_API_KEY` ya están en Coolify 
 > Solo FASES. Las subtareas se escriben al entrar a cada fase (skill `bucle-agentico`).
 > Entrega: la fase 1 va sola en su PR, porque toca el arranque del contenedor. Las fases 2 a 4 van en un segundo PR. La 5 es un script que corre una vez con tu OK.
 
-### Fase 1: Las migraciones sí llegan a producción — PR #9 por aprobar (17 dic)
+### Fase 1: Las migraciones sí llegan a producción — EN PRODUCCIÓN (18 dic, PR #9, `37a0e69`)
 **Objetivo:** el contenedor aplica las migraciones pendientes al arrancar (`migrate deploy` con la etapa `prisma-cli` de Business OS). La base de producción, que nació con `migrate.cjs`, queda registrada una sola vez y de forma automática con la migración inicial como aplicada. La migración de este PRP (columnas nuevas, ninguna borrada) va incluida.
 **Validación (un comando):** `node scripts/test-migraciones.cjs` contra un Postgres local creado como el de producción (con `migrate.cjs` y datos de prueba). La primera corrida registra la inicial y aplica la nueva; la segunda dice «sin migraciones pendientes»; el conteo de filas no cambia. En producción, respaldo de la base antes del deploy, con el mismo conteo antes y después.
 
-### Fase 2: IA en Vivo guarda cada línea con su traducción — PR #10 por aprobar (17 dic; depende del #9)
+### Fase 2: IA en Vivo guarda cada línea con su traducción — EN PRODUCCIÓN (18 dic, PR #10, `355b9c4`)
 **Objetivo:** cada línea se guarda con su id, su idioma real y su traducción final, sea de Soniox, de sus correcciones tardías, del respaldo con Gemini o de tu voz. Con un cambio de idioma a media reunión, cada línea queda con el idioma en que se tradujo.
 **Validación (un comando):** `scripts/test-live-persist.ts` simula una sesión de 200 líneas con traducciones que llegan tarde, respaldos, un cambio de idioma y una recarga a media reunión. Compara línea por línea lo que la pantalla muestra al final con lo que queda en la base: tiene que dar 100 % y el idioma correcto. No basta con contar las filas.
 **Resultado (17 dic):**
@@ -187,7 +187,7 @@ Sin llaves nuevas: `GEMINI_API_KEY` y `OPENROUTER_API_KEY` ya están en Coolify 
 Rompiendo a propósito el idioma de la conexión vieja o el reintento de líneas, la prueba falla (3 y 6 fallas).
 **Fuera de lo previsto:** las fases 2 a 4 iban en un segundo PR; la fase 2 salió en el suyo (pedido del 17 dic).
 
-### Fase 3: La grabación muestra la reunión (unión, pestañas y análisis)
+### Fase 3: La grabación muestra la reunión (unión, pestañas y análisis) — PR #11 por aprobar (18 dic)
 **Objetivo:** la unión por horario con su desfase, `recordedAt` real, Transcript y Traducciones con los tiempos del video, y Capítulos, Resumen y pendientes de toda la reunión según las decisiones 2, 3 y 4. También el enlace de ida y vuelta con Reuniones. «Procesar con IA» usa el análisis nuevo.
 **Validación (un comando):** `scripts/test-recording-from-meeting.ts --real 3`, con 3 reuniones inventadas de 45 a 70 min, cada una con un dato que solo se dice en los últimos 10 minutos. Pasa si:
 - el último capítulo empieza en el último 25 % del video;
@@ -195,6 +195,15 @@ Rompiendo a propósito el idioma de la conexión vieja o el reintento de líneas
 - el resumen trae el dato del final.
 
 Sin red, la regla de unión pasa sus casos: dos reuniones en una grabación, una reunión que empezó antes de grabar, una que no se cruza y una reunión sin cerrar (se usa su última línea como fin).
+**Resultado (18 dic):**
+- sin red: 15/15 (regla de unión, revisión de capítulos, lote de traducción);
+- base de desarrollo en esquema temporal: 8/8 (unión desde los dos lados, Transcript de la grabación 236/236 líneas = el de la reunión, guardado que reemplaza);
+- `--real 3` con `gemini-3.6-flash`: 3/3 reuniones (52, 67 y 46 min; 269, 350 y 236 líneas; 5-8 s cada una). El último capítulo empieza al 80 %, 84 % y 77 % del video, 6 capítulos dentro y en orden, el resumen trae el transporte dicho al final y está en el idioma de la reunión (2 en español, 1 en inglés);
+- rompiendo a propósito el análisis para que lea solo los primeros 6,000 caracteres (como antes), la prueba falla: último capítulo al 18 % y sin el dato del final;
+- typecheck y build en verde.
+
+**Qué quedó:** `src/lib/recordingMeeting.ts` (regla y unión), `src/lib/recordingAnalysis.ts` (análisis con Gemini y respaldo de OpenRouter), `src/lib/recordingSync.ts` (corre después de responder, una vez por grabación), `src/lib/recordingTranslate.ts` y `POST /api/recordings/:id/translate` («Traducir ahora»), `POST /api/recordings/:id/started` (recordedAt), pestaña Traducciones (`src/app/v/[slug]/LiveLines.tsx`), «Ver grabación» en la reunión y «De la reunión…» en el video. «Procesar con IA» usa el análisis nuevo; si el análisis falla, ya no guarda un resumen de relleno (la fase 4 ofrece «Generar capítulos y resumen»).
+**Sin revisar en pantalla:** la pestaña Traducciones y los enlaces se revisan con la prueba de Playwright de la fase 4 y en la reunión real de la fase 6.
 
 ### Fase 4: «Procesar con IA» respeta lo que ya hay
 **Objetivo:** el botón tiene 3 estados:
@@ -253,6 +262,23 @@ La ruta responde 409 si ya hay datos. Si eliges 5a, el menú trae «Volver a pro
 ### 2026-12-17: Los archivos de SyncPilot usan CRLF
 - Reemplazos con Node: normalizar a `\n`, reemplazar y volver a `\r\n`; si no, un patrón de varias líneas no encuentra nada. Git los normaliza al hacer commit (`core.autocrlf`).
 
+### 2026-12-18: La base de producción sí tenía `_prisma_migrations`
+- **Error (evitado antes del merge del #9)**: el PRP y la prueba de la fase 1 suponían que producción no tenía el registro de migraciones. Al contar las filas antes del merge salió `_prisma_migrations` con 1 fila: la inicial, registrada a mano en mayo, con checksum `''` y una columna con default `''` que Prisma no crea.
+- **Fix**: antes del merge, una prueba con ese estado exacto (en esquema temporal) confirmó que `migrate deploy` acepta el checksum vacío y aplica solo la nueva; en producción salió igual («Applying migration …prp006…», mismo conteo). El caso quedó en `scripts/test-migraciones.cjs` (parte 3).
+- **Aplicar en**: todo cambio del arranque o de migraciones: leer primero el estado real de producción (solo lectura) y probar con ese estado, no con el que se supone.
+
+### 2026-12-18: GitHub no pudo avisar a Coolify (se agotó el tiempo)
+- **Error**: el deploy del #9 construyó y publicó la imagen, pero `curl` a `coolify.rickonlabs.com` se quedó sin conexión a los 133 s, aunque Coolify estaba sano en el VPS y respondía desde fuera.
+- **Fix**: `gh run rerun <id> --failed` (el segundo intento pasó y Coolify bajó la imagen). El deploy del #10 pasó a la primera.
+- **Aplicar en**: si el paso «Disparar deploy en Coolify» falla por conexión, revisar el panel y repetir el job; no hace falta tocar nada en Coolify.
+
+### 2026-12-18: `gemini-3.5-flash` ya no está en el catálogo
+- La lista pública de modelos (aistudio.google.com/docs/models) ya no trae `gemini-3.5-flash`; sí `gemini-3.6-flash` y `gemini-3.5-flash-lite` como estables. El análisis nuevo usa `gemini-3.6-flash` (`GEMINI_MODELS.analysis`); el respaldo es `google/gemini-3.5-flash` de OpenRouter (6 endpoints el 18 dic). Transcribir y el Copiloto siguen en `gemini-3.5-flash` (todavía responde, como 3.6): moverlos es otro cambio.
+- Listar el catálogo con la llave de Gemini desde un script suelto lo bloquea el modo automático; la lista pública y `openrouter.ai/api/v1/models/<id>/endpoints` bastan y no usan llaves.
+
+### 2026-12-18: Una reunión abandonada justo al final no dispara el análisis
+- Si la pestaña de IA en Vivo se cierra sin «Finalizar sesión» y la grabación termina menos de 5 min después de su última línea, la reunión se une pero sigue «abierta» y nadie vuelve a disparar el análisis. Es raro (la grabación vive en la misma pestaña). Lo cubre la fase 4 con «Generar capítulos y resumen».
+
 ## Gotchas
 - [ ] **`migrate.cjs` no aplica migraciones nuevas.** Sin la fase 1, las columnas de este PRP nunca llegarían a producción y la app fallaría al leerlas. La base de producción no tiene `_prisma_migrations`: el primer `migrate deploy` tiene que registrar antes la migración inicial como aplicada, o intentará crear todo de nuevo.
 - [ ] **Deploy solo fuera de tus reuniones.** Reiniciar el contenedor corta una IA en Vivo o una subida en curso. Antes de cada merge se revisan tus reuniones.
@@ -274,4 +300,4 @@ La ruta responde 409 si ya hay datos. Si eliges 5a, el menú trae «Volver a pro
 
 ---
 
-*PRP aprobado el 16 dic 2026. Fase 1 construida el 17 dic (PR propio, espera la palomita del usuario).*
+*PRP aprobado el 16 dic 2026. Fases 1 y 2 en producción el 18 dic; fase 3 en el PR #11 (18 dic), espera la palomita del usuario.*
