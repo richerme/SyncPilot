@@ -2,6 +2,7 @@
 
 import { useLiveSession } from '@/features/live/hooks/useLiveSession'
 import { useLiveTranslation, useTranslatorSettings } from '@/features/live/hooks/useLiveTranslation'
+import { shownTranslation } from '@/features/live/persist/translations'
 import { COPILOT_NAME } from '@/features/live/copilot/profile'
 import Link from 'next/link'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -61,6 +62,9 @@ export default function LivePage() {
     transcript: toTranslate, meetingInterim: streamTranslates ? '' : liveText,
   })
   const hasLive = !!(session.meetingInterim || session.meetingTentative)
+  // PRP-006: lo que la columna muestra de tu voz (y de todo, con el motor por tramos) también se guarda con su idioma.
+  const { setLocalTranslations } = session
+  useEffect(() => { setLocalTranslations(translations) }, [setLocalTranslations, translations])
 
   const answersRef = useRef<HTMLDivElement>(null)
   const transcriptPane  = useStickToBottom([session.transcript.length, session.interimText, session.meetingInterim, session.meetingTentative])
@@ -279,7 +283,7 @@ export default function LivePage() {
                 </div>
               ) : (
                 visibleRows.map((seg, i) => (
-                  <TranslationRow key={seg.id} seg={seg} translated={session.segmentTranslations[seg.id] ?? translations[seg.id]} isLast={i === lastIdx} />
+                  <TranslationRow key={seg.id} seg={seg} translated={shownTranslation(session.segmentTranslations[seg.id], translations[seg.id])?.text} isLast={i === lastIdx} />
                 ))
               )}
               {isActive && hasLive && (

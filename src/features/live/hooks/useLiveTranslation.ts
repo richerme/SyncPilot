@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import type { TranscriptSegment } from './useLiveSession'
+import type { Tr } from '../persist/translations'
 
 // Ajustes que se eligen en Voice AI Tools → Live Translator.
 export const TRANSLATOR_ENABLED_KEY = 'syncpilot_live_translator_enabled'
@@ -55,7 +56,8 @@ export function useLiveTranslation({ enabled, lang, transcript, meetingInterim }
   transcript: TranscriptSegment[]
   meetingInterim: string
 }) {
-  const [translations, setTranslations] = useState<Record<string, string>>({})
+  // Cada traducción con el idioma en que se pidió (PRP-006): con un cambio de idioma, las de antes se quedan en el suyo.
+  const [translations, setTranslations] = useState<Record<string, Tr>>({})
   const [interimTranslation, setInterimTranslation] = useState<string | null>(null)
   const cacheRef     = useRef(new Map<string, string>()) // texto original → traducción (idioma actual)
   const requestedRef = useRef(new Set<string>())         // ids ya pedidos
@@ -81,14 +83,15 @@ export function useLiveTranslation({ enabled, lang, transcript, meetingInterim }
     for (const seg of pending) {
       const cached = cacheRef.current.get(seg.text)
       if (cached || seg.text.trim().split(/\s+/).length < 2) {
-        setTranslations(prev => ({ ...prev, [seg.id]: cached ?? seg.text }))
+        // Una frase de una o dos palabras se muestra tal cual: está en el idioma de la línea (lang null), no en el destino.
+        setTranslations(prev => ({ ...prev, [seg.id]: { text: cached ?? seg.text, lang: cached ? langRef.current : null } }))
         continue
       }
       const requestLang = langRef.current
       void translate(seg.text, requestLang).then(t => {
         if (!t || requestLang !== langRef.current) return
         cacheRef.current.set(seg.text, t)
-        setTranslations(prev => ({ ...prev, [seg.id]: t }))
+        setTranslations(prev => ({ ...prev, [seg.id]: { text: t, lang: requestLang } }))
       })
     }
   }, [enabled, lang, transcript])

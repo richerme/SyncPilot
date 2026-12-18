@@ -86,6 +86,7 @@ export class StreamTurns {
   private trans = ''
   private committedSinceTrans = false // ya se cerró el pedazo y aún puede llegar su traducción
   private langCounts: Record<string, number> = {} // idioma de cada token final del pedazo en curso
+  private transLangCounts: Record<string, number> = {} // idioma de cada token de su traducción (PRP-006)
   /** Frases que Soniox no tradujo y se mandaron a la traducción de respaldo (Gemini). */
   fallbacks = 0
   /** `target`: idioma de la traducción. Lo que ya se dice en ese idioma no trae traducción: se muestra tal cual. */
@@ -113,8 +114,11 @@ export class StreamTurns {
         this.orig += t.text; heard += t.text; this.committedSinceTrans = false; continue
       }
       // Traducción final que llega cuando el original ya pasó al historial: es de ese pedazo.
-      if (!this.orig.trim() && this.committedSinceTrans && this.cb.amendTranslation) this.cb.amendTranslation(t.text)
-      else this.trans += t.text
+      if (!this.orig.trim() && this.committedSinceTrans && this.cb.amendTranslation) this.cb.amendTranslation(t.text, t.language ?? this.target)
+      else {
+        this.trans += t.text
+        if (t.language && t.text.trim()) this.transLangCounts[t.language] = (this.transLangCounts[t.language] ?? 0) + 1
+      }
     }
     if (heard.trim()) this.cb.heard(heard.trim())
     // Las palabras finales pueden tardar segundos en una frase larga: el nombre se detecta
@@ -132,14 +136,18 @@ export class StreamTurns {
   commit() {
     const o = this.orig.trim(), t = this.trans.trim()
     const same = this.sameLanguage()
+    // PRP-006: el idioma real de la frase y el de su traducción viajan con el pedazo (antes se guardaba 'es' fijo).
+    const lang = phraseLanguage(this.langCounts, o) || null
+    const translationLang = t ? phraseLanguage(this.transLangCounts, '') || this.target : same ? lang ?? this.target : null
     this.orig = ''
     this.trans = ''
     this.langCounts = {}
+    this.transLangCounts = {}
     if (o.length > 1) {
       // Español de verdad (o el idioma de la traducción) se muestra tal cual; otro idioma sin traducción de Soniox
       // va al respaldo y la fila dice «Traduciendo…» en lugar de repetir el original (decisión 1a, 25 nov).
       const fallback = !t && !same && !!this.target && !!this.cb.translateFallback
-      this.cb.commit(o, t || (same ? o : undefined))
+      this.cb.commit(o, t || (same ? o : undefined), { lang, translationLang })
       this.committedSinceTrans = true
       if (fallback) {
         this.fallbacks++

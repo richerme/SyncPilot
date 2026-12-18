@@ -1,6 +1,6 @@
 # PRP-006: Lo de IA en Vivo queda en la grabación de esa reunión (Transcript, Capítulos, Resumen IA y Traducciones)
 
-> **Estado**: APROBADO (16 dic 2026, 8:45: «1a, 2a, 3a, 4a, 5a» en `x16-tu-syncpilot-prp006`). Construcción por fases desde el jue 17 a las 12:23 (`j17-claude-syncpilot-prp006`).
+> **Estado**: APROBADO (16 dic 2026, 8:45: «1a, 2a, 3a, 4a, 5a» en `x16-tu-syncpilot-prp006`). Construcción por fases desde el jue 17 a las 12:23 (`j17-claude-syncpilot-prp006`). **EN CURSO:** fase 1 en el PR #9 y fase 2 en el PR #10 (17 dic), los dos por aprobar.
 > **Fecha**: 2026-12-16
 > **Proyecto**: SyncPilot (repo `richerme/syncpilot`) / Grabaciones + IA en Vivo (continúa [PRP-003](prp-003-ia-en-vivo-fluida.md) y [PRP-005](prp-005-investigar-libre-e-idiomas-en-vivo.md))
 > **Pedido del usuario** (16 dic 2026): «guardar la transcripción y las traducciones de IA en Vivo en la grabación de esa reunión (pestañas Transcript, Capítulos, Resumen IA y una nueva Traducciones), y desactivar Procesar con IA en Mis Grabaciones cuando la grabación ya tiene sus datos de IA»
@@ -171,13 +171,21 @@ Sin llaves nuevas: `GEMINI_API_KEY` y `OPENROUTER_API_KEY` ya están en Coolify 
 > Solo FASES. Las subtareas se escriben al entrar a cada fase (skill `bucle-agentico`).
 > Entrega: la fase 1 va sola en su PR, porque toca el arranque del contenedor. Las fases 2 a 4 van en un segundo PR. La 5 es un script que corre una vez con tu OK.
 
-### Fase 1: Las migraciones sí llegan a producción
+### Fase 1: Las migraciones sí llegan a producción — PR #9 por aprobar (17 dic)
 **Objetivo:** el contenedor aplica las migraciones pendientes al arrancar (`migrate deploy` con la etapa `prisma-cli` de Business OS). La base de producción, que nació con `migrate.cjs`, queda registrada una sola vez y de forma automática con la migración inicial como aplicada. La migración de este PRP (columnas nuevas, ninguna borrada) va incluida.
 **Validación (un comando):** `node scripts/test-migraciones.cjs` contra un Postgres local creado como el de producción (con `migrate.cjs` y datos de prueba). La primera corrida registra la inicial y aplica la nueva; la segunda dice «sin migraciones pendientes»; el conteo de filas no cambia. En producción, respaldo de la base antes del deploy, con el mismo conteo antes y después.
 
-### Fase 2: IA en Vivo guarda cada línea con su traducción
+### Fase 2: IA en Vivo guarda cada línea con su traducción — PR #10 por aprobar (17 dic; depende del #9)
 **Objetivo:** cada línea se guarda con su id, su idioma real y su traducción final, sea de Soniox, de sus correcciones tardías, del respaldo con Gemini o de tu voz. Con un cambio de idioma a media reunión, cada línea queda con el idioma en que se tradujo.
 **Validación (un comando):** `scripts/test-live-persist.ts` simula una sesión de 200 líneas con traducciones que llegan tarde, respaldos, un cambio de idioma y una recarga a media reunión. Compara línea por línea lo que la pantalla muestra al final con lo que queda en la base: tiene que dar 100 % y el idioma correcto. No basta con contar las filas.
+**Resultado (17 dic):**
+- 100/100 y 100/100 líneas idénticas a la pantalla;
+- 94/94 y 97/97 traducciones en su idioma real;
+- 0 duplicados;
+- typecheck y build en verde.
+
+Rompiendo a propósito el idioma de la conexión vieja o el reintento de líneas, la prueba falla (3 y 6 fallas).
+**Fuera de lo previsto:** las fases 2 a 4 iban en un segundo PR; la fase 2 salió en el suyo (pedido del 17 dic).
 
 ### Fase 3: La grabación muestra la reunión (unión, pestañas y análisis)
 **Objetivo:** la unión por horario con su desfase, `recordedAt` real, Transcript y Traducciones con los tiempos del video, y Capítulos, Resumen y pendientes de toda la reunión según las decisiones 2, 3 y 4. También el enlace de ida y vuelta con Reuniones. «Procesar con IA» usa el análisis nuevo.
@@ -223,6 +231,27 @@ La ruta responde 409 si ya hay datos. Si eliges 5a, el menú trae «Volver a pro
 
 ### 2026-12-17: La prueba de migraciones no toca las tablas de desarrollo
 - `scripts/test-migraciones.cjs` trabaja en 2 esquemas temporales de la base de desarrollo (como producción, con datos inventados, y vacía) y los borra al terminar. Validación de la fase 1: todo en verde (inicial registrada, nueva aplicada, 2.ª corrida sin pendientes, mismo conteo de filas, base vacía creada desde cero).
+
+### 2026-12-17: En un cambio de idioma, la conexión vieja todavía traduce al idioma anterior
+- **Error (encontrado al mapear la fase 2)**: `setTranslateTo` cambia el destino de `StreamTurns` antes de que la conexión vieja termine (drain de 2.5 s). Si el idioma de la traducción se toma del destino del momento, la última frase se guardaría como «fr» con el texto en español.
+- **Fix**: el idioma de la traducción sale de los tokens de la traducción (Soniox los marca con su idioma) y el destino solo es el respaldo. La prueba lo cubre (línea 151); rompiéndolo a propósito, da 3 fallas.
+- **Aplicar en**: cualquier dato que dependa del idioma y llegue por una conexión que se está cerrando.
+
+### 2026-12-17: Una línea cuyo guardado fallaba no se volvía a mandar
+- **Error**: `saveSegment` dejaba la línea en `unsavedRef` (solo para el Copiloto) y nunca la reintentaba. Con la red de la prueba (10 % de fallas), se perdían 13 de 100 líneas, y con ellas sus traducciones.
+- **Fix**: `LivePersist` manda en cada lote las líneas que el servidor aún no confirma. El servidor las crea con `createMany` + `skipDuplicates` y el id del navegador, así repetirlas no las duplica.
+- **Aplicar en**: todo guardado del navegador que pueda fallar en silencio.
+
+### 2026-12-17: Una frase corta copiada tal cual no está en el idioma de destino
+- **Error**: `useLiveTranslation` muestra tal cual las frases de una o dos palabras («yes»), y se marcaban con el idioma de destino.
+- **Fix**: van con `lang: null` y se guardan con el idioma de la línea (`translationLang()`).
+- **Aplicar en**: la pestaña Traducciones de la fase 3, que no debe tratar esas filas como traducidas.
+
+### 2026-12-17: La simulación de la recarga tiene que cancelar lo que el navegador cancela
+- Al descargarse la página, el navegador cancela los `fetch` normales que siguen en camino; solo salen los de `keepalive`. Si la prueba los deja llegar, inventa carreras que en la app no pasan. Por eso los lotes y las líneas sin confirmar viajan juntos en el `keepalive` de `pagehide`.
+
+### 2026-12-17: Los archivos de SyncPilot usan CRLF
+- Reemplazos con Node: normalizar a `\n`, reemplazar y volver a `\r\n`; si no, un patrón de varias líneas no encuentra nada. Git los normaliza al hacer commit (`core.autocrlf`).
 
 ## Gotchas
 - [ ] **`migrate.cjs` no aplica migraciones nuevas.** Sin la fase 1, las columnas de este PRP nunca llegarían a producción y la app fallaría al leerlas. La base de producción no tiene `_prisma_migrations`: el primer `migrate deploy` tiene que registrar antes la migración inicial como aplicada, o intentará crear todo de nuevo.
