@@ -7,6 +7,9 @@ export const GEMINI_MODELS = {
   transcribe: 'gemini-3.5-flash',
   copilot:    'gemini-3.5-flash',
   translate:  'gemini-3.5-flash-lite',
+  // PRP-006 (18 dic 2026): capítulos y resumen de toda la reunión. gemini-3.5-flash ya no aparece en el catálogo
+  // público (aistudio.google.com/docs/models); gemini-3.6-flash sí, como estable. transcribe y copilot no se tocan aquí.
+  analysis:   'gemini-3.6-flash',
 } as const
 
 // En los modelos 3.x el razonamiento viene encendido y se come maxOutputTokens: con
