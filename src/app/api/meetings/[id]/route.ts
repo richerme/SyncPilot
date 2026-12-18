@@ -1,9 +1,10 @@
-import { NextResponse } from 'next/server'
+import { NextResponse, after } from 'next/server'
 import { auth } from '@/lib/auth'
 import { prisma } from '@/lib/db'
 import { z } from 'zod'
 import { releaseMeetingContext } from '@/lib/meetingContext'
 import { LineSchema, saveLine } from '@/lib/liveTranscript'
+import { syncAfterMeetingClosed } from '@/lib/recordingSync'
 
 type RouteParams = { params: Promise<{ id: string }> }
 
@@ -63,6 +64,9 @@ export async function PATCH(request: Request, { params }: RouteParams) {
 
   // Ya no se va a preguntar nada en esta reunión: se borra el caché de sus documentos.
   await releaseMeetingContext(meetingId)
+
+  // PRP-006: se une con la grabación que corría a esa hora y, si ya terminó, se generan sus capítulos y resumen.
+  after(() => syncAfterMeetingClosed(meetingId))
 
   return NextResponse.json({ success: true })
 }
