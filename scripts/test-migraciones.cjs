@@ -9,6 +9,8 @@
 //      inventados. Luego corre el migrate.cjs nuevo 2 veces: la 1.ª registra la inicial y aplica la
 //      nueva; la 2.ª no tiene nada pendiente. El conteo de filas de cada tabla no cambia.
 //   2. «base vacía»: el migrate.cjs nuevo crea todo desde cero (instalación nueva).
+//   3. «producción real» (leída el 18 dic 2026): sí tenía _prisma_migrations, creada a mano en mayo, con la inicial
+//      registrada y checksum ''. migrate.cjs no la vuelve a marcar y migrate deploy aplica solo la nueva.
 // Las llaves del .env.local solo se leen aquí dentro; nunca se imprimen.
 const fs = require('node:fs')
 const path = require('node:path')
@@ -108,9 +110,10 @@ async function main() {
   const sufijo = Date.now().toString(36)
   const ESQ_PROD = `prueba_migr_prod_${sufijo}`
   const ESQ_VACIA = `prueba_migr_vacia_${sufijo}`
+  const ESQ_REAL = `prueba_migr_real_${sufijo}`
   const admin = new PrismaClient({ datasources: { db: { url: base.toString() } }, log: ['error'] })
   try {
-    for (const e of [ESQ_PROD, ESQ_VACIA]) await admin.$executeRawUnsafe(`CREATE SCHEMA "${e}"`)
+    for (const e of [ESQ_PROD, ESQ_VACIA, ESQ_REAL]) await admin.$executeRawUnsafe(`CREATE SCHEMA "${e}"`)
 
     // 1. Base como la de producción
     const urlProd = conEsquema(base, ESQ_PROD)
@@ -153,8 +156,30 @@ async function main() {
     } finally {
       await vacia.$disconnect()
     }
+
+    // 3. Como la producción real: registro de migraciones hecho a mano, con checksum ''
+    const urlReal = conEsquema(base, ESQ_REAL)
+    const realDb = new PrismaClient({ datasources: { db: { url: urlReal } }, log: ['error'] })
+    try {
+      const inicial = await enEsquema(realDb, ESQ_REAL, crearComoProduccion)
+      await enEsquema(realDb, ESQ_REAL, async (tx) => {
+        await tx.$executeRawUnsafe(`CREATE TABLE "_prisma_migrations" (id varchar(36) PRIMARY KEY NOT NULL, checksum varchar(64) NOT NULL DEFAULT '',
+          finished_at timestamptz, migration_name varchar(255) NOT NULL, logs text, rolled_back_at timestamptz,
+          started_at timestamptz NOT NULL DEFAULT now(), applied_steps_count integer NOT NULL DEFAULT 0)`)
+        await tx.$executeRawUnsafe(`INSERT INTO "_prisma_migrations" (id, checksum, finished_at, migration_name, started_at, applied_steps_count)
+          VALUES (gen_random_uuid()::text, '', now() - interval '200 days', '${inicial}', now() - interval '200 days', 1)`)
+        await sembrar(tx)
+      })
+      const antes = await enEsquema(realDb, ESQ_REAL, contar)
+      const salida = migrar(urlReal)
+      revisar(!/marco .* como aplicada/.test(salida) && /prp006_reunion_en_grabacion/.test(salida), 'producción real: no vuelve a marcar la inicial y aplica solo la nueva')
+      const despues = await enEsquema(realDb, ESQ_REAL, contar)
+      revisar(JSON.stringify(antes) === JSON.stringify(despues) && (await enEsquema(realDb, ESQ_REAL, columnas)).length === 4, 'producción real: mismo conteo de filas y las 4 columnas nuevas')
+    } finally {
+      await realDb.$disconnect()
+    }
   } finally {
-    for (const e of [ESQ_PROD, ESQ_VACIA]) await admin.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${e}" CASCADE`).catch(() => {})
+    for (const e of [ESQ_PROD, ESQ_VACIA, ESQ_REAL]) await admin.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${e}" CASCADE`).catch(() => {})
     await admin.$disconnect()
     console.log('Esquemas temporales borrados.')
   }
