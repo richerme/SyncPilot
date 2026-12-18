@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server'
 import { auth } from '@/lib/auth'
 import { prisma } from '@/lib/db'
-import { chatCompletion, transcribe } from '@/lib/openrouter'
+import { getGenAI, transcribe } from '@/lib/openrouter'
+import { analyzeLines, saveAnalysis } from '@/lib/recordingAnalysis'
 import { z } from 'zod'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
@@ -60,7 +61,7 @@ export async function POST(request: Request) {
 
   const recording = await prisma.recording.findFirst({
     where: { id: recordingId, userId: session.user.id },
-    select: { id: true, title: true, storagePath: true, status: true },
+    select: { id: true, title: true, storagePath: true, status: true, durationSecs: true },
   })
 
   if (!recording) return NextResponse.json({ error: 'Grabación no encontrada' }, { status: 404 })
@@ -137,74 +138,23 @@ export async function POST(request: Request) {
       })
     }
 
-    // 4. Analizar con IA (capítulos, resumen, action items)
+    // 4. Analizar con IA (PRP-006): toda la transcripción con sus tiempos, ya no los primeros 6,000 caracteres.
     if (fullTranscript.trim().length > 10) {
-      const analysisPrompt = `Analiza la siguiente transcripción de una reunión o grabación de pantalla y devuelve un JSON con este formato exacto:
-{
-  "language": "es",
-  "sentiment": "positive|neutral|negative",
-  "chapters": [{ "title": "...", "start_ms": 0, "end_ms": 60000, "summary": "..." }],
-  "summary": "Resumen ejecutivo en 3-5 oraciones",
-  "key_points": ["Punto 1", "Punto 2"],
-  "action_items": [{ "text": "Tarea", "assignee": null, "due_date_text": null }]
-}
-
-TRANSCRIPCIÓN:
-${fullTranscript.slice(0, 6000)}`
-
-      let analysis: {
-        language: string
-        sentiment: string
-        chapters: Array<{ title: string; start_ms: number; end_ms: number; summary: string }>
-        summary: string
-        key_points: string[]
-        action_items: Array<{ text: string; assignee: string | null; due_date_text: string | null }>
-      }
-
-      try {
-        const raw = await chatCompletion(
-          [{ role: 'user', content: analysisPrompt }],
-          { temperature: 0.3, maxTokens: 2048, jsonMode: true }
-        )
-        const jsonMatch = raw.match(/\{[\s\S]*\}/)
-        analysis = JSON.parse(jsonMatch ? jsonMatch[0] : raw)
-      } catch {
-        analysis = {
-          language: 'es', sentiment: 'neutral',
-          chapters: [], summary: 'No se pudo generar el análisis.', key_points: [], action_items: [],
-        }
-      }
-
       const totalMs = transcriptSegments.length > 0
         ? transcriptSegments[transcriptSegments.length - 1].endMs
         : 60000
-
-      if (analysis.chapters?.length > 0) {
-        await prisma.chapter.createMany({
-          data: analysis.chapters.map((ch, i) => ({
-            recordingId, title: ch.title, startMs: ch.start_ms ?? 0,
-            endMs: ch.end_ms ?? totalMs, summary: ch.summary, orderIndex: i,
-          })),
-        })
-      }
-
-      await prisma.aiSummary.create({
-        data: {
-          recordingId,
-          summaryText: analysis.summary ?? '',
-          keyPoints: analysis.key_points ?? [],
-          sentiment: (['positive', 'neutral', 'negative'].includes(analysis.sentiment)
-            ? analysis.sentiment : 'neutral') as 'positive' | 'neutral' | 'negative',
-        },
-      })
-
-      if (analysis.action_items?.length > 0) {
-        await prisma.actionItem.createMany({
-          data: analysis.action_items.map(item => ({
-            recordingId, text: item.text,
-            assignee: item.assignee ?? null, dueDateText: item.due_date_text ?? null,
-          })),
-        })
+      const durationMs = recording.durationSecs ? recording.durationSecs * 1000 : totalMs
+      try {
+        const result = await analyzeLines(
+          transcriptSegments.map(t => ({ startMs: t.startMs, speaker: null, text: t.text })),
+          durationMs,
+          { gemini: getGenAI(), openRouterKey: process.env.OPENROUTER_API_KEY },
+        )
+        await saveAnalysis(prisma, recordingId, result)
+      } catch (err) {
+        // Sin análisis la transcripción sirve igual y la grabación queda «solo con transcripción» (fase 4: el botón
+        // ofrece generar capítulos y resumen sin re-transcribir). El motivo queda en el log, sin texto de la reunión.
+        console.error('[process/recording] análisis:', err instanceof Error ? err.message : err)
       }
     }
 
