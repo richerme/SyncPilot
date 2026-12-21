@@ -56,8 +56,8 @@ function targetLang(): string {
   return baseLang(localStorage.getItem('syncpilot_live_translator_lang')) || 'es'
 }
 
-export function TranslationsTab({ lines, source, isOwner, recordingId, currentMs, onSeek }: {
-  lines: TranslatedLine[]; source: LineSource; isOwner: boolean; recordingId: string; currentMs: number; onSeek: (ms: number) => void
+export function TranslationsTab({ lines, isOwner, recordingId, currentMs, onSeek }: {
+  lines: TranslatedLine[]; isOwner: boolean; recordingId: string; currentMs: number; onSeek: (ms: number) => void
 }) {
   const router = useRouter()
   const [busy, setBusy] = useState(false)
@@ -80,7 +80,7 @@ export function TranslationsTab({ lines, source, isOwner, recordingId, currentMs
     router.refresh()
   }
 
-  if (source !== 'live') {
+  if (!lines.length) {
     return <p className="text-sm text-center py-8" style={{ color: 'var(--color-text-muted)' }}>Las traducciones salen de IA en Vivo; esta grabación no tiene una reunión unida.</p>
   }
   return (
@@ -95,7 +95,7 @@ export function TranslationsTab({ lines, source, isOwner, recordingId, currentMs
       {msg && <p className="text-xs" style={{ color: '#F59E0B' }}>{msg}</p>}
       <div className="space-y-1">
         {lines.map((l, i) => (
-          <div key={l.id} onClick={() => onSeek(seekTarget(l.startMs, source))} className={`transcript-line ${i === active ? 'active' : ''}`}>
+          <div key={l.id} onClick={() => onSeek(seekTarget(l.startMs, 'live'))} className={`transcript-line ${i === active ? 'active' : ''}`}>
             <span className="text-xs mr-2 flex-shrink-0" style={{ color: 'var(--color-text-muted)' }}>{fmt(l.startMs)}</span>
             <span className="min-w-0">
               {l.speaker && <span className="text-xs font-semibold mr-1" style={{ color: '#818CF8' }}>{speakerLabel(l.speaker)}:</span>}
