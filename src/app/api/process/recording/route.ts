@@ -3,6 +3,8 @@ import { auth } from '@/lib/auth'
 import { prisma } from '@/lib/db'
 import { getGenAI, transcribe } from '@/lib/openrouter'
 import { analyzeLines, saveAnalysis } from '@/lib/recordingAnalysis'
+import { aiStateFor } from '@/lib/recordingAiState'
+import { analyzeExisting } from '@/lib/recordingSync'
 import { z } from 'zod'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
@@ -18,8 +20,12 @@ export const maxDuration = 300
 // Nunca usar exec()/shell con rutas derivadas de datos del usuario (RCE).
 const execFileAsync = promisify(execFile)
 
+// PRP-006, fase 4: mode «audio» transcribe el audio (lo de siempre); «analysis» solo genera capítulos y resumen con la
+// transcripción que ya existe. force = «Volver a procesar desde el audio» (confirmado en el menú, decisión 5a).
 const RequestSchema = z.object({
-  recording_id: z.string(),
+  recording_id: z.string().min(1),
+  mode: z.enum(['audio', 'analysis']).default('audio'),
+  force: z.boolean().default(false),
 })
 
 const SILENCE_PATTERNS = ['[SILENCIO]', '[SILENCE]', '[NO SPEECH]', '[NO AUDIO]', '[INAUDIBLE]']
@@ -48,6 +54,21 @@ async function extractAudioChunks(videoPath: string, tmpDir: string): Promise<st
   return chunks
 }
 
+/** «Generar capítulos y resumen»: sin re-transcribir. */
+async function analyzeOnly(recordingId: string, state: Awaited<ReturnType<typeof aiStateFor>>, force: boolean) {
+  if (state === 'none') {
+    return NextResponse.json({ error: 'Esta grabación no tiene transcripción: usa «Procesar con IA»', state }, { status: 400 })
+  }
+  if (state === 'ready' && !force) return NextResponse.json({ error: 'Esta grabación ya tiene sus datos de IA', state }, { status: 409 })
+  try {
+    const r = await analyzeExisting(recordingId)
+    return NextResponse.json({ success: true, state: 'ready', stats: { chapters: r.chapters } })
+  } catch (err) {
+    console.error('[process/recording] análisis:', err instanceof Error ? err.message : err)
+    return NextResponse.json({ error: 'No se pudieron generar los capítulos y el resumen. Vuelve a intentar.', state }, { status: 502 })
+  }
+}
+
 export async function POST(request: Request) {
   const session = await auth()
   if (!session?.user?.id) return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
@@ -56,7 +77,7 @@ export async function POST(request: Request) {
   const parsed = RequestSchema.safeParse(body)
   if (!parsed.success) return NextResponse.json({ error: 'recording_id requerido' }, { status: 400 })
 
-  const recordingId = parsed.data.recording_id
+  const { recording_id: recordingId, mode, force } = parsed.data
   const uploadDir = process.env.UPLOAD_DIR ?? path.join(process.cwd(), 'uploads')
 
   const recording = await prisma.recording.findFirst({
@@ -65,6 +86,16 @@ export async function POST(request: Request) {
   })
 
   if (!recording) return NextResponse.json({ error: 'Grabación no encontrada' }, { status: 404 })
+
+  // Fase 4: no se vuelve a gastar en lo que ya existe. 409 = ya hay datos; el cliente pone el botón en su estado.
+  const state = await aiStateFor(prisma, recordingId)
+  if (mode === 'analysis') return analyzeOnly(recordingId, state, force)
+  if (state !== 'none' && !force) {
+    return NextResponse.json({
+      error: state === 'ready' ? 'Esta grabación ya tiene sus datos de IA' : 'Esta grabación ya tiene transcripción: genera solo los capítulos y el resumen',
+      state,
+    }, { status: 409 })
+  }
   if (!recording.storagePath) return NextResponse.json({ error: 'El video aún no se ha subido' }, { status: 400 })
 
   const videoPath = path.join(uploadDir, recording.storagePath)
@@ -162,6 +193,7 @@ export async function POST(request: Request) {
 
     return NextResponse.json({
       success: true,
+      state: await aiStateFor(prisma, recordingId),
       stats: { transcript_segments: transcriptSegments.length, language: 'es' },
     })
 
