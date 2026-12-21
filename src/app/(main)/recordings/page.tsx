@@ -1,6 +1,7 @@
 import { auth } from '@/lib/auth'
 import { redirect } from 'next/navigation'
 import { prisma } from '@/lib/db'
+import { aiStates } from '@/lib/recordingAiState'
 import RecordingsClient from './RecordingsClient'
 
 export default async function RecordingsPage() {
@@ -18,8 +19,11 @@ export default async function RecordingsPage() {
     },
   })
 
+  // PRP-006, fase 4: qué datos de IA tiene cada grabación (decide el botón «Procesar con IA»).
+  const states = await aiStates(prisma, recordings.map(r => r.id))
   const serialized = recordings.map(r => ({
     ...r,
+    aiState: states.get(r.id) ?? 'none',
     fileSizeBytes: r.fileSizeBytes ? Number(r.fileSizeBytes) : null,
     createdAt: r.createdAt.toISOString(),
   }))
