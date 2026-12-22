@@ -1,6 +1,6 @@
 # PRP-006: Lo de IA en Vivo queda en la grabación de esa reunión (Transcript, Capítulos, Resumen IA y Traducciones)
 
-> **Estado**: APROBADO (16 dic 2026, 8:45: «1a, 2a, 3a, 4a, 5a» en `x16-tu-syncpilot-prp006`). Construcción por fases desde el jue 17 a las 12:23 (`j17-claude-syncpilot-prp006`). **EN CURSO:** fases 1 y 2 EN PRODUCCIÓN (18 dic: PR #9 `37a0e69` y PR #10 `355b9c4`, con su palomita, respaldo de la base antes y el mismo conteo de filas después); fase 3 en el PR #11, por aprobar; fases 4 y 5 en el PR #12 (21 dic), por aprobar, después del #11.
+> **Estado**: APROBADO (16 dic 2026, 8:45: «1a, 2a, 3a, 4a, 5a» en `x16-tu-syncpilot-prp006`). Construcción por fases desde el jue 17 a las 12:23 (`j17-claude-syncpilot-prp006`). **EN CURSO:** fases 1 a 5 EN PRODUCCIÓN (18 dic: PR #9 `37a0e69` y PR #10 `355b9c4`; 22 dic: PR #11 `2ccea62` y PR #12 `763dbc5`, cada uno con su palomita, respaldo de la base antes y el mismo conteo de filas después; `--aplicar` el 22 dic con su OK: 14 reuniones unidas). Falta la fase 6: la reunión real del usuario.
 > **Fecha**: 2026-12-16
 > **Proyecto**: SyncPilot (repo `richerme/syncpilot`) / Grabaciones + IA en Vivo (continúa [PRP-003](prp-003-ia-en-vivo-fluida.md) y [PRP-005](prp-005-investigar-libre-e-idiomas-en-vivo.md))
 > **Pedido del usuario** (16 dic 2026): «guardar la transcripción y las traducciones de IA en Vivo en la grabación de esa reunión (pestañas Transcript, Capítulos, Resumen IA y una nueva Traducciones), y desactivar Procesar con IA en Mis Grabaciones cuando la grabación ya tiene sus datos de IA»
@@ -187,7 +187,7 @@ Sin llaves nuevas: `GEMINI_API_KEY` y `OPENROUTER_API_KEY` ya están en Coolify 
 Rompiendo a propósito el idioma de la conexión vieja o el reintento de líneas, la prueba falla (3 y 6 fallas).
 **Fuera de lo previsto:** las fases 2 a 4 iban en un segundo PR; la fase 2 salió en el suyo (pedido del 17 dic).
 
-### Fase 3: La grabación muestra la reunión (unión, pestañas y análisis) — PR #11 por aprobar (18 dic)
+### Fase 3: La grabación muestra la reunión (unión, pestañas y análisis) — EN PRODUCCIÓN (22 dic, PR #11, `2ccea62`)
 **Objetivo:** la unión por horario con su desfase, `recordedAt` real, Transcript y Traducciones con los tiempos del video, y Capítulos, Resumen y pendientes de toda la reunión según las decisiones 2, 3 y 4. También el enlace de ida y vuelta con Reuniones. «Procesar con IA» usa el análisis nuevo.
 **Validación (un comando):** `scripts/test-recording-from-meeting.ts --real 3`, con 3 reuniones inventadas de 45 a 70 min, cada una con un dato que solo se dice en los últimos 10 minutos. Pasa si:
 - el último capítulo empieza en el último 25 % del video;
@@ -205,7 +205,7 @@ Sin red, la regla de unión pasa sus casos: dos reuniones en una grabación, una
 **Qué quedó:** `src/lib/recordingMeeting.ts` (regla y unión), `src/lib/recordingAnalysis.ts` (análisis con Gemini y respaldo de OpenRouter), `src/lib/recordingSync.ts` (corre después de responder, una vez por grabación), `src/lib/recordingTranslate.ts` y `POST /api/recordings/:id/translate` («Traducir ahora»), `POST /api/recordings/:id/started` (recordedAt), pestaña Traducciones (`src/app/v/[slug]/LiveLines.tsx`), «Ver grabación» en la reunión y «De la reunión…» en el video. «Procesar con IA» usa el análisis nuevo; si el análisis falla, ya no guarda un resumen de relleno (la fase 4 ofrece «Generar capítulos y resumen»).
 **Sin revisar en pantalla:** la pestaña Traducciones y los enlaces se revisan con la prueba de Playwright de la fase 4 y en la reunión real de la fase 6.
 
-### Fase 4: «Procesar con IA» respeta lo que ya hay — PR #12 por aprobar (21 dic)
+### Fase 4: «Procesar con IA» respeta lo que ya hay — EN PRODUCCIÓN (22 dic, PR #12, `763dbc5`)
 **Objetivo:** el botón tiene 3 estados:
 - con datos: desactivado, con «Datos de IA listos»;
 - solo con transcripción (el análisis falló): «Generar capítulos y resumen», sin re-transcribir;
@@ -222,15 +222,16 @@ La ruta responde 409 si ya hay datos. Si eliges 5a, el menú trae «Volver a pro
 
 **Qué quedó:** `src/lib/recordingAiState.ts` (estado por grabación con 2 consultas), `mode`/`force` en `process/recording` y `analyzeExisting()` en `recordingSync.ts` (comparte la fila de espera con el análisis automático), `AiAction` y la confirmación en `RecordingsClient.tsx`. **Fuera de lo previsto:** Traducciones quedaba vacía después de volver a procesar desde el audio (la página dejaba de leer las líneas en vivo); ahora se leen siempre (`d080096`).
 
-### Fase 5: Grabaciones de antes (solo si eliges 1a) — PR #12 por aprobar; --simular corrido el 21 dic, --aplicar espera tu OK
+### Fase 5: Grabaciones de antes (solo si eliges 1a) — EN PRODUCCIÓN (22 dic, PR #12, `763dbc5`; `--aplicar` el 22 dic)
 **Objetivo:** `scripts/link-meetings.cjs` aplica la regla de la fase 3 a las grabaciones viejas sin datos de IA y les genera Capítulos y Resumen.
 **Validación (un comando):** `node scripts/link-meetings.cjs --simular` da el reporte: pareja, cuánto se cruzan, desfase y costo estimado. Se aplica con `--aplicar` después de tu OK. Luego se abren 3 al azar: la línea en la que haces clic tiene que oírse en el video a ±5 s.
 **Resultado (21 dic):** `scripts/test-link-meetings.ts`: la regla del script da lo mismo que `recordingMeeting.ts` en 2,000 casos al azar y 5 de borde (con el umbral cambiado a 0.45, 44 distintos), y en un esquema temporal une lo debido (A y E), deja B (ya procesada), C y D, pone el desfase (−300 s si la reunión empezó antes), las líneas quedan en los tiempos del video y una segunda corrida no repite. `--simular` en producción (solo lectura, el script por stdin al contenedor, sin copiar nada): **14 reuniones en 12 grabaciones** (10 nov-15 dic, se cruzan 68-100 %, desfase 9-370 s), 4.8 h, ~0.24 USD estimado si se generan todas; 4 reuniones cuya grabación ya tiene datos no se tocan; 53 grabaciones sin reunión. El reporte completo está fuera de git (`Recursos/syncpilot-prp006/`).
 **Fuera de lo previsto:** el script **une** y no genera: el contenedor no trae `src/` y el análisis vive en TypeScript. Después de `--aplicar` cada grabación unida ofrece «Generar capítulos y resumen» (fase 4), que corre el mismo análisis; el costo solo llega con cada clic. `--aplicar` va después del deploy de los PR #11 y #12 (antes la grabación no mostraría la reunión).
+**Aplicado (22 dic, con el OK del usuario):** después del deploy de los PR #11 y #12 y con un respaldo más de la base, `--simular` dio las mismas 14 parejas que el 21 dic y `--aplicar` unió las 14 reuniones; una segunda simulación da 0 parejas y el conteo de filas no cambió. Revisadas 3 al azar en producción: el video abre con el Transcript de IA en Vivo («De IA en Vivo», con las líneas de su reunión) y la tarjeta en Mis Grabaciones ofrece «Generar capítulos y resumen» (no se pulsó: lo decide el usuario). Las Traducciones de esas reuniones vienen vacías: son de antes del 18 dic, cuando todavía no se guardaban (fase 2). La prueba de oído a ±5 s queda en la reunión real de la fase 6.
 
 ### Fase 6: Validación final
-- [ ] `npm run typecheck` y `npm run build` pasan.
-- [ ] Desplegado por GitHub Actions → GHCR → Coolify, fuera de tus reuniones, y revisado en producción.
+- [x] `npm run typecheck` y `npm run build` pasan (en cada PR).
+- [x] Desplegado por GitHub Actions → GHCR → Coolify, fuera de tus reuniones, y revisado en producción (22 dic: Mis Grabaciones abre, 9 grabaciones con «Datos de IA listos», sin errores).
 - [ ] Una reunión real con Grabación + IA en Vivo cumple los criterios de éxito: las 4 pestañas en menos de 2 min, 100 % de las traducciones vistas guardadas y clic a ±5 s en 5 líneas.
 - [ ] Una grabación sin reunión sigue funcionando con «Procesar con IA».
 - [ ] Memoria (`project_syncpilot.md`), este PRP y la Torre al día.
@@ -297,6 +298,16 @@ La ruta responde 409 si ya hay datos. Si eliges 5a, el menú trae «Volver a pro
 ### 2026-12-21: Correr un script de mantenimiento en producción sin copiarlo
 - `ssh … "docker exec -i -w /app <contenedor> node - --simular" < scripts/link-meetings.cjs`: el script llega por stdin, usa el `@prisma/client` y la `DATABASE_URL` del contenedor y no deja archivos. Sirve para lecturas antes de que el script esté en la imagen.
 
+### 2026-12-22: Otra vez se agotó el tiempo al avisar a Coolify
+- **Error**: el deploy del #11 publicó la imagen, pero «Disparar deploy en Coolify» salió con el código 28 de `curl` (tiempo agotado), igual que el #9. El del #12 pasó a la primera.
+- **Fix**: `gh run rerun <id> --failed`; el segundo intento pasó y Coolify bajó la imagen. Ya van 2 de 4 deploys: si se repite, subir el `--max-time` o reintentar dentro del paso es un cambio aparte en `deploy.yml`.
+- **Aplicar en**: los deploys de SyncPilot; revisar siempre el estado final del run, no solo el build.
+
+### 2026-12-22: En Playwright, `div:has(a[href=…]) button` toma la cuadrícula entera
+- **Error**: para leer el botón de una tarjeta de Mis Grabaciones, `div:has(a[href="/v/<slug>"]) button[data-ai-state]` también coincide con los contenedores de afuera, y `.last()` dio el botón de la última tarjeta: las 3 revisadas parecían «Procesar con IA».
+- **Fix**: desde el enlace, subir al primer ancestro que tenga exactamente un `button[data-ai-state]` (`page.evaluate`). Dio «Generar capítulos y resumen» en las 3.
+- **Aplicar en**: toda revisión por tarjeta en listas (Mis Grabaciones, Reuniones).
+
 ## Gotchas
 - [ ] **`migrate.cjs` no aplica migraciones nuevas.** Sin la fase 1, las columnas de este PRP nunca llegarían a producción y la app fallaría al leerlas. La base de producción no tiene `_prisma_migrations`: el primer `migrate deploy` tiene que registrar antes la migración inicial como aplicada, o intentará crear todo de nuevo.
 - [ ] **Deploy solo fuera de tus reuniones.** Reiniciar el contenedor corta una IA en Vivo o una subida en curso. Antes de cada merge se revisan tus reuniones.
@@ -318,4 +329,4 @@ La ruta responde 409 si ya hay datos. Si eliges 5a, el menú trae «Volver a pro
 
 ---
 
-*PRP aprobado el 16 dic 2026. Fases 1 y 2 en producción el 18 dic; fase 3 en el PR #11 (18 dic) y fases 4 y 5 en el PR #12 (21 dic), esperan la palomita del usuario; fase 6 (reunión real) el mar 22.*
+*PRP aprobado el 16 dic 2026. Fases 1 y 2 en producción el 18 dic; fases 3, 4 y 5 en producción el 22 dic (PR #11 y #12) con las 14 reuniones de antes unidas; fase 6 (reunión real) el mar 22 o, si no hay reunión, el lun 4 ene.*
