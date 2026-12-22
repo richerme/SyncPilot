@@ -338,7 +338,7 @@ export default function VideoPlayerPage({ slug, initialData }: {
             )}
 
             {activeTab === 'translations' && (
-              <TranslationsTab lines={initialData.translations} source={initialData.source} isOwner={recording.isOwner}
+              <TranslationsTab lines={initialData.translations} isOwner={recording.isOwner}
                 recordingId={recording.id} currentMs={currentMs} onSeek={seekToMs} />
             )}
 

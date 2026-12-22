@@ -36,10 +36,11 @@ export default async function VideoPage({ params }: Params) {
     : null
 
   // PRP-006: si la grabación tiene su transcripción del audio («Procesar con IA»), se muestra esa; si no, la de sus
-  // reuniones de IA en Vivo, llevada a los tiempos del video. Traducciones solo existen en las de IA en Vivo.
+  // reuniones de IA en Vivo, llevada a los tiempos del video. Traducciones solo existen en las de IA en Vivo y se quedan
+  // aunque la grabación se vuelva a procesar desde el audio (decisión 5a), por eso las líneas en vivo se leen siempre.
   const isOwner = session?.user?.id === recording.userId
   const durationMs = (recording.durationSecs ?? 24 * 3600) * 1000
-  const live = recording.transcripts.length ? [] : await recordingLines(prisma, recording.id, durationMs)
+  const live = await recordingLines(prisma, recording.id, durationMs)
   const source: 'audio' | 'live' | 'none' = recording.transcripts.length ? 'audio' : live.length ? 'live' : 'none'
   const transcripts = source === 'audio'
     ? recording.transcripts.map(t => ({ id: t.id, startMs: t.startMs, endMs: t.endMs, speaker: t.speaker, text: t.text }))

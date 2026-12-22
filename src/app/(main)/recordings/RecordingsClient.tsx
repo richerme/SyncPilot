@@ -1,14 +1,19 @@
 'use client'
 
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useRef } from 'react'
 import Link from 'next/link'
+import type { AiState } from '@/lib/recordingAiState'
 
 interface Recording {
   id: string; title: string; slug: string
   status: 'uploading' | 'processing' | 'ready' | 'error'
   durationSecs: number | null; fileSizeBytes: number | null
   isPublic: boolean; viewCount: number; createdAt: string
+  aiState: AiState
 }
+
+/** audio = transcribir el audio (lo de siempre); analysis = solo capítulos y resumen; force = reprocesar confirmado. */
+type ProcessOpts = { mode: 'audio' | 'analysis'; force?: boolean }
 
 function formatDuration(secs: number) {
   return `${Math.floor(secs / 60).toString().padStart(2, '0')}:${(secs % 60).toString().padStart(2, '0')}`
@@ -28,15 +33,43 @@ const ST = {
   error:      { label: 'Error',      color: '#EF4444', bg: 'rgb(239 68 68/0.1)' },
 } as const
 
+const Spinner = () => (
+  <svg className="animate-spin w-3 h-3" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" strokeDasharray="60 30" /></svg>
+)
+
+/** El botón de IA de la tarjeta, según lo que la grabación ya tiene (PRP-006, fase 4). */
+function AiAction({ rec, loading, run }: { rec: Recording; loading: boolean; run: (opts: ProcessOpts) => void }) {
+  if (rec.aiState === 'ready') {
+    return (
+      <button disabled data-ai-state="ready" title="Ya tiene Transcript, Capítulos y Resumen IA. Para rehacerla desde el audio, usa el menú (⋮)."
+        className="w-full text-xs py-2 rounded-lg font-medium flex items-center justify-center gap-1.5 cursor-default"
+        style={{ background: 'rgb(16 185 129/0.1)', border: '1px solid rgb(16 185 129/0.25)', color: '#10B981' }}>
+        <span>✓</span> Datos de IA listos
+      </button>
+    )
+  }
+  const analysisOnly = rec.aiState === 'transcript'
+  const label = analysisOnly ? 'Generar capítulos y resumen' : rec.status === 'error' ? 'Reintentar IA' : 'Procesar con IA'
+  return (
+    <button onClick={() => run({ mode: analysisOnly ? 'analysis' : 'audio' })} disabled={loading} data-ai-state={rec.aiState}
+      className="w-full text-xs py-2 rounded-lg font-medium transition-all flex items-center justify-center gap-1.5 disabled:opacity-50"
+      style={{ background: 'linear-gradient(135deg, rgb(99 102 241/0.2), rgb(168 85 247/0.2))', border: '1px solid rgb(99 102 241/0.3)', color: '#818CF8' }}>
+      {loading ? <><Spinner /> {analysisOnly ? 'Generando…' : 'Procesando...'}</> : <><span>🧠</span> {label}</>}
+    </button>
+  )
+}
+
 function RecordingCard({ rec, onProcess, onDelete, onTogglePublic }: {
   rec: Recording
-  onProcess: (id: string) => Promise<void>
+  onProcess: (id: string, opts: ProcessOpts) => Promise<void>
   onDelete:  (id: string) => Promise<void>
   onTogglePublic: (id: string, current: boolean) => Promise<void>
 }) {
   const [loading, setLoading] = useState(false)
   const [showMenu, setShowMenu] = useState(false)
   const [confirmOpen, setConfirmOpen] = useState(false)
+  const [reprocessOpen, setReprocessOpen] = useState(false)
+  const finished = ['ready', 'error'].includes(rec.status)
   const st = ST[rec.status] ?? ST.error
 
   const wrap = async (fn: () => Promise<void>) => { setLoading(true); await fn(); setLoading(false) }
@@ -97,7 +130,7 @@ function RecordingCard({ rec, onProcess, onDelete, onTogglePublic }: {
               </svg>
             </button>
             {showMenu && (
-              <div className="absolute right-0 top-full mt-1 z-10 rounded-xl shadow-xl w-44 py-1 overflow-hidden"
+              <div className="absolute right-0 top-full mt-1 z-10 rounded-xl shadow-xl w-56 py-1 overflow-hidden"
                 style={{ background: 'var(--color-bg-card)', border: '1px solid var(--color-surface-border)' }}>
                 {['ready', 'error'].includes(rec.status) && (
                   <>
@@ -112,6 +145,13 @@ function RecordingCard({ rec, onProcess, onDelete, onTogglePublic }: {
                       style={{ color: 'var(--color-text)' }}>
                       {rec.isPublic ? 'Hacer privado' : 'Hacer público'}
                     </button>
+                    {rec.aiState !== 'none' && (
+                      <button onClick={() => { setShowMenu(false); setReprocessOpen(true) }}
+                        className="flex items-center gap-2 px-3 py-2 text-xs w-full text-left"
+                        style={{ color: 'var(--color-text)' }}>
+                        Volver a procesar desde el audio
+                      </button>
+                    )}
                     <div className="h-px my-1" style={{ background: 'var(--color-surface-border)' }} />
                   </>
                 )}
@@ -136,15 +176,7 @@ function RecordingCard({ rec, onProcess, onDelete, onTogglePublic }: {
 
         <p className="text-xs" style={{ color: 'var(--color-text-muted)' }}>{formatDate(rec.createdAt)}</p>
 
-        {['ready', 'error'].includes(rec.status) && (
-          <button onClick={() => wrap(() => onProcess(rec.id))} disabled={loading}
-            className="w-full text-xs py-2 rounded-lg font-medium transition-all flex items-center justify-center gap-1.5 disabled:opacity-50"
-            style={{ background: 'linear-gradient(135deg, rgb(99 102 241/0.2), rgb(168 85 247/0.2))', border: '1px solid rgb(99 102 241/0.3)', color: '#818CF8' }}>
-            {loading
-              ? <><svg className="animate-spin w-3 h-3" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" strokeDasharray="60 30" /></svg> Procesando...</>
-              : <><span>🧠</span> {rec.status === 'error' ? 'Reintentar IA' : 'Procesar con IA'}</>}
-          </button>
-        )}
+        {finished && <AiAction rec={rec} loading={loading} run={opts => wrap(() => onProcess(rec.id, opts))} />}
         {rec.status === 'processing' && (
           <div className="flex items-center gap-2 text-xs justify-center py-1" style={{ color: '#F59E0B' }}>
             <svg className="animate-spin w-3 h-3" viewBox="0 0 24 24" fill="none">
@@ -154,6 +186,32 @@ function RecordingCard({ rec, onProcess, onDelete, onTogglePublic }: {
           </div>
         )}
       </div>
+
+      {/* Confirmar reproceso desde el audio (PRP-006, decisión 5a) */}
+      {reprocessOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+          <div className="card p-6 w-full max-w-sm space-y-4" role="dialog" aria-label="Volver a procesar desde el audio">
+            <h3 className="text-sm font-semibold text-white">¿Volver a procesar desde el audio?</h3>
+            <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+              Se vuelve a transcribir todo el video, tarda varios minutos y cuesta más que generar el resumen.
+              Transcript, Capítulos y Resumen IA cambian por la versión del audio; Traducciones se queda como está.
+              Sirve si a la reunión le faltan partes.
+            </p>
+            <div className="flex gap-2">
+              <button onClick={() => setReprocessOpen(false)}
+                className="flex-1 py-2 rounded-lg text-sm"
+                style={{ background: 'var(--color-surface)', color: 'var(--color-text)' }}>
+                Cancelar
+              </button>
+              <button onClick={() => { setReprocessOpen(false); wrap(() => onProcess(rec.id, { mode: 'audio', force: true })) }} disabled={loading}
+                className="flex-1 py-2 rounded-lg text-sm font-medium disabled:opacity-50"
+                style={{ background: 'rgb(99 102 241/0.2)', color: '#818CF8', border: '1px solid rgb(99 102 241/0.3)' }}>
+                Volver a procesar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Confirm delete */}
       {confirmOpen && (
@@ -184,6 +242,8 @@ function RecordingCard({ rec, onProcess, onDelete, onTogglePublic }: {
 
 export default function RecordingsClient({ initialRecordings }: { initialRecordings: Recording[] }) {
   const [recordings, setRecordings] = useState(initialRecordings)
+  const recordingsRef = useRef(recordings)
+  recordingsRef.current = recordings
   const [filterStatus, setFilterStatus] = useState<'all' | Recording['status']>('all')
   const [searchQuery, setSearchQuery] = useState('')
   const [notif, setNotif] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
@@ -194,28 +254,39 @@ export default function RecordingsClient({ initialRecordings }: { initialRecordi
     setTimeout(() => setNotif(null), 4000)
   }
 
-  const handleProcess = useCallback(async (id: string) => {
-    setRecordings(prev => prev.map(r => r.id === id ? { ...r, status: 'processing' } : r))
+  const handleProcess = useCallback(async (id: string, opts: ProcessOpts) => {
+    const before = recordingsRef.current.find(r => r.id === id)
+    const patch = (p: Partial<Recording>) => setRecordings(prev => prev.map(r => r.id === id ? { ...r, ...p } : r))
+    patch({ status: 'processing' })
     try {
       const controller = new AbortController()
       const tid = setTimeout(() => controller.abort(), 180000)
       const res = await fetch('/api/process/recording', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ recording_id: id }),
+        body: JSON.stringify({ recording_id: id, mode: opts.mode, force: opts.force ?? false }),
         signal: controller.signal,
       })
       clearTimeout(tid)
       const data = await res.json()
+      // 409: la grabación ya tenía datos (otra pestaña, o el análisis automático terminó antes): solo se pone al día.
+      if (res.status === 409 || (res.status === 502 && data.state)) {
+        patch({ aiState: data.state ?? before?.aiState ?? 'none' })
+        if (res.status === 409) { patch({ status: before?.status ?? 'ready' }); showNotif('success', data.error); return }
+        throw new Error(data.error)
+      }
       if (!res.ok) throw new Error(data.error)
-      showNotif('success', `✓ IA completó el análisis: ${data.stats.transcript_segments} segmentos`)
-      setRecordings(prev => prev.map(r => r.id === id ? { ...r, status: 'ready' } : r))
+      showNotif('success', opts.mode === 'analysis'
+        ? `✓ Capítulos y resumen listos (${data.stats.chapters} capítulos)`
+        : `✓ IA completó el análisis: ${data.stats.transcript_segments} segmentos`)
+      patch({ status: 'ready', aiState: data.state ?? 'ready' })
     } catch (err) {
       const msg = err instanceof Error
         ? (err.name === 'AbortError' ? 'El proceso tardó demasiado. Intenta de nuevo.' : err.message)
         : 'Error al procesar'
       setErrorModal(msg)
-      setRecordings(prev => prev.map(r => r.id === id ? { ...r, status: 'error' } : r))
+      // Si solo falló el análisis, la grabación sigue como estaba (su transcripción no se tocó).
+      patch({ status: opts.mode === 'analysis' ? (before?.status ?? 'ready') : 'error' })
     }
   }, [])
 

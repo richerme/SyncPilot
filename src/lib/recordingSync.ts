@@ -54,3 +54,31 @@ export async function syncAfterRecordingCompleted(recordingId: string): Promise<
     await once(recordingId, () => analyzeIfReady(recordingId))
   } catch (err) { logError(`grabación ${recordingId}`, err) }
 }
+
+/**
+ * «Generar capítulos y resumen» (fase 4): analiza lo que la grabación ya tiene, sin re-transcribir. Usa la transcripción
+ * del audio si la hay y, si no, la de sus reuniones de IA en Vivo (aunque una reunión haya quedado sin cerrar).
+ * Comparte la fila de espera de la grabación con el análisis automático, así nunca corren los dos a la vez.
+ */
+export async function analyzeExisting(recordingId: string): Promise<{ chapters: number; model: string }> {
+  let out = null as { chapters: number; model: string } | null
+  await once(recordingId, async () => {
+    const rec = await prisma.recording.findUnique({
+      where: { id: recordingId },
+      select: { durationSecs: true, transcripts: { orderBy: { startMs: 'asc' }, select: { startMs: true, speaker: true, text: true, language: true } } },
+    })
+    if (!rec) throw new Error('Grabación no encontrada')
+    const durationMs = (rec.durationSecs ?? 0) * 1000
+    const lines = rec.transcripts.length
+      ? rec.transcripts
+      : (await recordingLines(prisma, recordingId, durationMs || 24 * 3600_000))
+          .map(l => ({ startMs: l.videoMs, speaker: l.speaker, text: l.text, language: l.language }))
+    if (lines.length < 3) throw new Error('La grabación no tiene transcripción suficiente para analizar')
+    const lastMs = lines[lines.length - 1].startMs + 30_000
+    const result = await analyzeLines(lines, durationMs || lastMs, { gemini: getGenAI(), openRouterKey: process.env.OPENROUTER_API_KEY })
+    await saveAnalysis(prisma, recordingId, result)
+    out = { chapters: result.analysis.chapters.length, model: `${result.provider}:${result.model}` }
+  })
+  if (!out) throw new Error('El análisis no terminó')
+  return out
+}
