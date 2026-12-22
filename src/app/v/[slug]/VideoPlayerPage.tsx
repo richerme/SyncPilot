@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, useCallback, useMemo } from 'react'
 import Link from 'next/link'
 import RecordingStatusBar from '@/components/layout/RecordingStatusBar'
+import { TranscriptLines, TranslationsTab, type LineSource, type TranslatedLine } from './LiveLines'
 
 interface Recording {
   id: string; title: string; description: string | null; slug: string; status: string
@@ -22,13 +23,14 @@ function formatDate(iso: string) {
   return new Date(iso).toLocaleDateString('es', { year: 'numeric', month: 'long', day: 'numeric' })
 }
 
-type Tab = 'transcript' | 'chapters' | 'summary' | 'comments'
+type Tab = 'transcript' | 'chapters' | 'summary' | 'translations' | 'comments'
 
 export default function VideoPlayerPage({ slug, initialData }: {
   slug: string
   initialData: {
     recording: Recording; transcripts: Segment[]; chapters: Chapter[]
     aiSummary: AiSummary | null; actionItems: ActionItem[]; comments: Comment[]
+    translations: TranslatedLine[]; source: LineSource; meetings: { id: string; title: string | null }[]
   }
 }) {
   const videoRef    = useRef<HTMLVideoElement>(null)
@@ -140,11 +142,6 @@ export default function VideoPlayerPage({ slug, initialData }: {
     return Math.min(100, (currentMs / 1000 / d) * 100)
   }, [currentMs, duration])
 
-  const activeSegIdx = useMemo(() =>
-    initialData.transcripts.findIndex(t => currentMs >= t.startMs && currentMs <= t.endMs),
-    [currentMs, initialData.transcripts]
-  )
-
   async function addComment() {
     if (!newComment.trim()) return
     const res = await fetch(`/api/recordings/${recording.id}/comments`, {
@@ -162,6 +159,7 @@ export default function VideoPlayerPage({ slug, initialData }: {
     { id: 'transcript', label: 'Transcript', count: initialData.transcripts.length },
     { id: 'chapters',   label: 'Capítulos',  count: initialData.chapters.length },
     { id: 'summary',    label: 'Resumen IA' },
+    { id: 'translations', label: 'Traducciones', count: initialData.translations.filter(l => l.translation).length },
     { id: 'comments',   label: 'Comentarios', count: comments.length },
   ]
 
@@ -310,15 +308,24 @@ export default function VideoPlayerPage({ slug, initialData }: {
               {duration > 0 && <span>· {fmtTime(duration)}</span>}
               <span>· {formatDate(recording.createdAt)}</span>
             </div>
+            {initialData.meetings.length > 0 && (
+              <div className="flex items-center gap-2 flex-wrap text-xs mt-2">
+                <span style={{ color: 'var(--color-text-muted)' }}>De la reunión de IA en Vivo:</span>
+                {initialData.meetings.map(m => (
+                  <Link key={m.id} href={`/meetings/${m.id}`} style={{ color: '#818CF8' }}>{m.title ?? 'Reunión sin título'}</Link>
+                ))}
+              </div>
+            )}
           </div>
         </div>
 
         {/* Sidebar tabs */}
         <div className="w-80 flex-shrink-0 space-y-3">
-          <div className="flex gap-1 p-1 rounded-xl" style={{ background: 'var(--color-surface)' }}>
+          {/* 5 pestañas no caben en una fila de 320 px: se acomodan en dos (PRP-006) */}
+          <div className="flex flex-wrap gap-1 p-1 rounded-xl" style={{ background: 'var(--color-surface)' }}>
             {TABS.map(t => (
               <button key={t.id} onClick={() => setActiveTab(t.id)}
-                className="flex-1 text-xs py-1.5 rounded-lg font-medium transition-all"
+                className="flex-1 basis-[30%] text-xs py-1.5 rounded-lg font-medium transition-all whitespace-nowrap"
                 style={{ background: activeTab === t.id ? '#6366F1' : 'transparent', color: activeTab === t.id ? 'white' : 'var(--color-text-muted)' }}>
                 {t.label}{t.count ? ` (${t.count})` : ''}
               </button>
@@ -327,20 +334,12 @@ export default function VideoPlayerPage({ slug, initialData }: {
 
           <div className="card p-4 max-h-[600px] overflow-y-auto">
             {activeTab === 'transcript' && (
-              <div className="space-y-1">
-                {initialData.transcripts.length === 0
-                  ? <p className="text-sm text-center py-8" style={{ color: 'var(--color-text-muted)' }}>Usa &quot;Procesar con IA&quot; para generar la transcripción</p>
-                  : initialData.transcripts.map((seg, i) => (
-                    <div key={seg.id} onClick={() => seekToMs(seg.startMs)}
-                      className={`transcript-line ${i === activeSegIdx ? 'active' : ''}`}>
-                      <span className="text-xs mr-2 flex-shrink-0" style={{ color: 'var(--color-text-muted)' }}>
-                        {fmtTime(Math.round(seg.startMs / 1000))}
-                      </span>
-                      {seg.speaker && <span className="text-xs font-semibold mr-1" style={{ color: '#818CF8' }}>{seg.speaker}:</span>}
-                      <span className="text-sm text-white">{seg.text}</span>
-                    </div>
-                  ))}
-              </div>
+              <TranscriptLines lines={initialData.transcripts} source={initialData.source} currentMs={currentMs} onSeek={seekToMs} />
+            )}
+
+            {activeTab === 'translations' && (
+              <TranslationsTab lines={initialData.translations} source={initialData.source} isOwner={recording.isOwner}
+                recordingId={recording.id} currentMs={currentMs} onSeek={seekToMs} />
             )}
 
             {activeTab === 'chapters' && (

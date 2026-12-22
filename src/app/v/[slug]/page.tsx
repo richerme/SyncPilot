@@ -2,6 +2,7 @@ import { auth } from '@/lib/auth'
 import { prisma } from '@/lib/db'
 import { notFound } from 'next/navigation'
 import VideoPlayerPage from './VideoPlayerPage'
+import { recordingLines } from '@/lib/recordingMeeting'
 
 type Params = { params: Promise<{ slug: string }> }
 
@@ -18,6 +19,7 @@ export default async function VideoPage({ params }: Params) {
       aiSummaries: { take: 1, orderBy: { createdAt: 'desc' } },
       actionItems: { orderBy: { createdAt: 'asc' } },
       comments:    { orderBy: { createdAt: 'asc' }, include: { user: { select: { name: true, image: true } } } },
+      meetings:    { orderBy: { startedAt: 'asc' }, select: { id: true, title: true } },
     },
   })
 
@@ -29,10 +31,23 @@ export default async function VideoPage({ params }: Params) {
   // Incrementar vistas (fire-and-forget)
   prisma.recording.update({ where: { id: recording.id }, data: { viewCount: { increment: 1 } } }).catch(() => {})
 
-  const uploadDir = process.env.UPLOAD_DIR ?? ''
   const videoUrl = recording.storagePath
     ? `/api/files/${recording.storagePath}`
     : null
+
+  // PRP-006: si la grabación tiene su transcripción del audio («Procesar con IA»), se muestra esa; si no, la de sus
+  // reuniones de IA en Vivo, llevada a los tiempos del video. Traducciones solo existen en las de IA en Vivo.
+  const isOwner = session?.user?.id === recording.userId
+  const durationMs = (recording.durationSecs ?? 24 * 3600) * 1000
+  const live = recording.transcripts.length ? [] : await recordingLines(prisma, recording.id, durationMs)
+  const source: 'audio' | 'live' | 'none' = recording.transcripts.length ? 'audio' : live.length ? 'live' : 'none'
+  const transcripts = source === 'audio'
+    ? recording.transcripts.map(t => ({ id: t.id, startMs: t.startMs, endMs: t.endMs, speaker: t.speaker, text: t.text }))
+    : live.map(l => ({ id: l.id, startMs: l.videoMs, endMs: l.videoEndMs, speaker: l.speaker, text: l.text }))
+  const translations = live.map(l => ({
+    id: l.id, startMs: l.videoMs, endMs: l.videoEndMs, speaker: l.speaker, text: l.text,
+    language: l.language, translation: l.translation, translationLang: l.translationLang,
+  }))
 
   return (
     <VideoPlayerPage
@@ -47,14 +62,16 @@ export default async function VideoPage({ params }: Params) {
           videoUrl,
           durationSecs: recording.durationSecs,
           isPublic:    recording.isPublic,
-          isOwner:     session?.user?.id === recording.userId,
+          isOwner,
           viewCount:   recording.viewCount,
           createdAt:   recording.createdAt.toISOString(),
           authorName:  recording.user.name,
         },
-        transcripts: recording.transcripts.map(t => ({
-          id: t.id, startMs: t.startMs, endMs: t.endMs, speaker: t.speaker, text: t.text,
-        })),
+        transcripts,
+        translations,
+        source,
+        // Reuniones es privada: el enlace solo lo ve el dueño.
+        meetings: isOwner ? recording.meetings.map(m => ({ id: m.id, title: m.title })) : [],
         chapters: recording.chapters.map(c => ({
           id: c.id, title: c.title, startMs: c.startMs, endMs: c.endMs,
           summary: c.summary, orderIndex: c.orderIndex,

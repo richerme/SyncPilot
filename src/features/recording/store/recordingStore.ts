@@ -226,6 +226,10 @@ export const useRecordingStore = create<RecordingState & RecordingActions>((set,
 
       mediaRecorder.ondataavailable = e => { if (e.data?.size > 0) uploader.push(e.data) }
 
+      // PRP-006: el inicio real de la grabación lo marca el servidor cuando arranca el MediaRecorder (no al crearla:
+      // antes de elegir la pantalla pasan segundos). Con esa hora se une a la reunión de IA en Vivo.
+      mediaRecorder.onstart = () => { void fetch(`/api/recordings/${recordingId}/started`, { method: 'POST' }).catch(() => {}) }
+
       mediaRecorder.onstop = async () => {
         const capturedId = refs.storedRecordingId
         stopAllStreams()

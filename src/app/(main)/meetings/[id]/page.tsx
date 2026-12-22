@@ -25,6 +25,7 @@ export default async function MeetingDetailPage({ params }: Params) {
     include: {
       transcripts:  { orderBy: { startMs: 'asc' } },
       suggestions:  { orderBy: { createdAt: 'asc' } },
+      recording:    { select: { slug: true } },
     },
   })
   if (!meeting) notFound()
@@ -42,10 +43,19 @@ export default async function MeetingDetailPage({ params }: Params) {
             {meeting.wordCount > 0 ? ` · ${meeting.wordCount.toLocaleString()} palabras` : ''}
           </p>
         </div>
+        <div className="flex items-center gap-2">
+        {/* PRP-006: la reunión se une sola con la grabación que corría a la misma hora */}
+        {meeting.recording && (
+          <Link href={`/v/${meeting.recording.slug}`} className="text-xs px-3 py-1.5 rounded-lg font-semibold"
+            style={{ background: '#6366F1', color: 'white' }}>
+            ▶ Ver grabación
+          </Link>
+        )}
         <span className="text-xs px-2 py-0.5 rounded-full font-medium"
           style={{ background: meeting.status === 'done' ? 'rgba(16,185,129,0.1)' : 'rgba(245,158,11,0.1)', color: meeting.status === 'done' ? '#10B981' : '#F59E0B' }}>
           {meeting.status === 'done' ? 'Finalizada' : 'En curso'}
         </span>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
